@@ -512,12 +512,15 @@ object Subscription {
      * HTTP-отказы и ошибки формата таким способом не маскируем.
      */
     fun update(ctx: Context, url: String): Int {
+        // Состояние фиксируем до запроса: пользователь может выключить VPN,
+        // пока HTTPS handshake ещё выполняется. Проверка только в catch потеряет fallback.
+        val vpnWasRunning = BoxVpnService.isRunning
         try {
             return updateOnRoute(ctx, url, underlying = false)
         } catch (e: GeoBlocked) {
             throw e
         } catch (e: Exception) {
-            if (!BoxVpnService.isRunning || !isTransportFailure(e)) throw e
+            if (!vpnWasRunning || !isTransportFailure(e)) throw e
             AppLog.sub("подписка: VPN-маршрут оборвался, повторяю через физическую сеть")
             return try {
                 updateOnRoute(ctx, url, underlying = true)
