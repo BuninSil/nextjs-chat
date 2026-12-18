@@ -708,8 +708,9 @@ object ServerTester {
         val nodes = Subscription.usable(ctx).filterNot { isSeparator(it) }
         if (nodes.size < 2) return null
         val rank = results.ranked().withIndex().associate { it.value to it.index }
+        // Не исключаем узлы по старому результату замера: они могли восстановиться.
+        // Каждый кандидат всё равно проверяется alive() непосредственно перед переключением.
         val ordered = nodes
-            .filterNot { results.containsKey(it.tag) && results[it.tag] == null } // не ответили при замере
             .filter { !AppSettings.gameMode || (exitCountry[it.tag] ?: "RU") == "RU" }
             .sortedWith(compareBy({ !Subscription.isFavorite(it) }, { rank[it.tag] ?: Int.MAX_VALUE }))
         if (ordered.isEmpty()) return null
