@@ -226,12 +226,12 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 }
                 val alive = try { ServerTester.alive(tag) } catch (_: Exception) { false }
                 if (alive) {
-                    if (failed > 0) AppLog.srv("сервер «\${AppLog.name(applicationContext, tag)}» снова отвечает")
+                    if (failed > 0) AppLog.srv("сервер «" + AppLog.name(applicationContext, tag) + "» снова отвечает")
                     failed = 0
                     continue
                 }
                 failed++
-                AppLog.srv("проверка сервера «\${AppLog.name(applicationContext, tag)}»: нет ответа ($failed/2)")
+                AppLog.srv("проверка сервера «" + AppLog.name(applicationContext, tag) + "»: нет ответа (" + failed + "/2)")
                 if (failed >= 2 && System.currentTimeMillis() >= retryAfter && !switching) {
                     failed = 0
                     retryAfter = System.currentTimeMillis() + 90_000L
