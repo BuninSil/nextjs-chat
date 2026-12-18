@@ -170,29 +170,75 @@ class BoxVpnService : VpnService(), PlatformInterface {
     @Volatile private var lastText = "Подключено"
     @Volatile private var lastSub: String? = null
 
-    /** Кнопка «Сменить сервер» в уведомлении: следующий рабочий сервер. */
-    private fun switchServer() {
-        if (switching) return
+    /** Ручное или автоматическое переключение на проверенный резервный узел. */
+    private fun switchServer(automatic: Boolean = false) {
+        if (switching || !isRunning) return
         switching = true
-        AppLog.vpn("нажали «Сменить сервер» в уведомлении")
+        AppLog.vpn(if (automatic) "автовосстановление: ищу рабочий сервер" else "нажали «Сменить сервер» в уведомлении")
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification("Переключаю сервер…", lastSub))
+        nm.notify(NOTIF_ID, buildNotification(
+            if (automatic) "Восстанавливаю соединение…" else "Переключаю сервер…", lastSub))
         Thread {
             try {
                 val n = try { ServerTester.switchNext(applicationContext) }
                     catch (e: Exception) { AppLog.err("смена сервера", e); null }
-                if (n != null) {
-                    // Выбрал руками — автовыбор не будет возвращать прежний
+                if (n != null && !automatic) {
+                    // Ручной выбор отключает автоподбор; автоматический отказ узла — нет.
                     AppSettings.autoSelect = false
                     AppSettings.save(applicationContext)
                 }
                 if (isRunning) nm.notify(NOTIF_ID, buildNotification(
-                    if (n != null) "Сервер сменён" else "Других рабочих серверов нет", lastSub))
+                    when {
+                        n != null && automatic -> "Соединение восстановлено"
+                        n != null -> "Сервер сменён"
+                        automatic -> "Нет рабочего резерва · проверяю сеть"
+                        else -> "Других рабочих серверов нет"
+                    }, lastSub))
                 try { Widget.update(applicationContext) } catch (_: Exception) {}
             } finally {
                 switching = false
             }
         }.apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Следит только за выбранным узлом. Два последовательных отказа + подтверждённый интернет
+     * вне VPN нужны, чтобы не переключать сервер из-за краткого скачка сети или DNS телефона.
+     */
+    private fun startHealthMonitor() {
+        if (healthMonitor?.isAlive == true) return
+        healthMonitor = Thread {
+            var failed = 0
+            var failedTag = ""
+            var retryAfter = 0L
+            while (isRunning) {
+                try { Thread.sleep(25_000) } catch (_: InterruptedException) { break }
+                if (!isRunning || System.currentTimeMillis() - upAt < 30_000L || switching) continue
+                val tag = AppSettings.selectedTag
+                if (tag.isBlank()) continue
+                if (tag != failedTag) { failed = 0; failedTag = tag }
+                val internet = try { ServerTester.internetUp(applicationContext) } catch (_: Exception) { false }
+                if (!isRunning) break
+                if (!internet) {
+                    if (failed > 0) AppLog.net("автовосстановление: нет подтверждённого интернета вне VPN — серверы не переключаю")
+                    failed = 0
+                    continue
+                }
+                val alive = try { ServerTester.alive(tag) } catch (_: Exception) { false }
+                if (alive) {
+                    if (failed > 0) AppLog.srv("сервер «\${AppLog.name(applicationContext, tag)}» снова отвечает")
+                    failed = 0
+                    continue
+                }
+                failed++
+                AppLog.srv("проверка сервера «\${AppLog.name(applicationContext, tag)}»: нет ответа ($failed/2)")
+                if (failed >= 2 && System.currentTimeMillis() >= retryAfter && !switching) {
+                    failed = 0
+                    retryAfter = System.currentTimeMillis() + 90_000L
+                    switchServer(automatic = true)
+                }
+            }
+        }.apply { name = "FastVpnHealth"; isDaemon = true; start() }
     }
 
     /** Название выбранного сервера для заголовка уведомления. */
@@ -230,6 +276,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
 
     @Volatile private var ticker: Thread? = null
     @Volatile private var trafficReader: Thread? = null
+    @Volatile private var healthMonitor: Thread? = null
     @Volatile private var tickerGeneration = 0
 
     private fun fmtBytes(b: Double) = when {
@@ -438,6 +485,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             }.start()
             Widget.update(this)
             startTicker()
+            startHealthMonitor()
             // Оверлей и лог: читаем соединения игры у своего же ядра
             if (AppSettings.gameMode) MonitorService.start(this, p.api, p.secret, p.mixed)
         } catch (e: Exception) {
@@ -498,6 +546,8 @@ class BoxVpnService : VpnService(), PlatformInterface {
         ticker = null
         trafficReader?.interrupt()
         trafficReader = null
+        healthMonitor?.interrupt()
+        healthMonitor = null
         ClashApi.stopTraffic()
         XrayCore.stop()
         MonitorService.stop(this)
