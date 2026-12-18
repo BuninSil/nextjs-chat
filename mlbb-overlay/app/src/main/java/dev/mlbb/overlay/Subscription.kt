@@ -378,7 +378,7 @@ object Subscription {
                 progress("Скачиваю подписку через «${Ui.cleanName(n)}»…")
                 AppLog.sub("пробую скачать через «${Ui.cleanName(n)}» (выход в России)")
                 try {
-                    return update(ctx, url)
+                    return updateOnRoute(ctx, url, underlying = false)
                 } catch (e: Exception) {
                     last = e
                 }
@@ -506,10 +506,34 @@ object Subscription {
             "Если в Fast VPN уже есть серверы — он сам скачает подписку через сервер с выходом в России."
     )
 
-    /** Скачивает подписку. Бросает исключение с понятным текстом. */
+    /**
+     * Скачать подписку. Если встроенный VPN включён, а TLS/сокет через его сервер
+     * оборвался на транспортном уровне, повторяем загрузку через физическую сеть.
+     * HTTP-отказы и ошибки формата таким способом не маскируем.
+     */
     fun update(ctx: Context, url: String): Int {
-        AppLog.sub("обновляю подписку с ${AppLog.host(url)} " + if (BoxVpnService.ports != null) "через VPN" else "напрямую")
+        try {
+            return updateOnRoute(ctx, url, underlying = false)
+        } catch (e: GeoBlocked) {
+            throw e
+        } catch (e: Exception) {
+            if (!BoxVpnService.isRunning || !isTransportFailure(e)) throw e
+            AppLog.sub("подписка: VPN-маршрут оборвался, повторяю через физическую сеть")
+            return try {
+                updateOnRoute(ctx, url, underlying = true)
+            } catch (fallback: Exception) {
+                fallback.addSuppressed(e)
+                throw fallback
+            }
+        }
+    }
+
+    /** Загрузка по выбранному маршруту. Для updateViaRuExit прямой fallback запрещён. */
+    private fun updateOnRoute(ctx: Context, url: String, underlying: Boolean): Int {
+        val route = if (underlying) "через физическую сеть" else if (BoxVpnService.ports != null) "через VPN" else "напрямую"
+        AppLog.sub("обновляю подписку с ${AppLog.host(url)} $route")
         var lastProblem = "сервер подписки не ответил"
+        var lastError: Exception? = null
         // User-Agent, который в прошлый раз дал серверы для этой подписки — первым (панель могла отдавать
         // гигантский JSON-массив конфигов Xray на v2rayNG/Happ и нормальный список — на Hiddify; не качаем всё зря)
         val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -517,7 +541,7 @@ object Subscription {
         val order = (listOfNotNull(okUa) + userAgents).distinct()
         for (ua in order) {
             try {
-                val c = Net.open(url.trim())
+                val c = if (underlying) Net.openUnderlying(ctx, url.trim()) else Net.open(url.trim())
                 c.setRequestProperty("User-Agent", ua)
                 c.setRequestProperty("Accept", "*/*")
                 // Без автоматической распаковки: сжатый ответ распознаём и распаковываем сами
@@ -541,6 +565,7 @@ object Subscription {
                         throw GeoBlocked(country)
                     }
                     lastProblem = "сервер подписки ответил HTTP $code" + (why?.takeIf { it.isNotEmpty() }?.let { " («$it»)" } ?: "")
+                    lastError = null
                     continue
                 }
                 val body = readLimited(c.inputStream)
@@ -549,6 +574,7 @@ object Subscription {
                     if (parsed.isEmpty()) ", формат: ${formatOf(body)}" else "")
                 if (parsed.isEmpty()) {
                     lastProblem = "панель отдала подписку в формате, который я не понял"
+                    lastError = null
                     continue
                 }
                 prefs.edit().putString("ua:${key(url)}", ua).apply() // этот клиент сработал — в следующий раз первым
@@ -565,13 +591,32 @@ object Subscription {
             } catch (e: Exception) {
                 AppLog.err("подписка: попытка не удалась", e)
                 lastProblem = e.message ?: lastProblem
+                lastError = e
+                // Смена User-Agent не исправит оборванный TCP/TLS handshake.
+                if (isTransportFailure(e)) break
             }
         }
         throw RuntimeException(
             "$lastProblem.\n\nЕсли там про устройства (device / HWID / limit) — в боте или кабинете VPN " +
                 "удали старое устройство или увеличь лимит. Обходной путь: открой «Подписка» и вставь " +
-                "вместо ссылки сами серверы (строки vless://, trojan://… или base64-блок)."
+                "вместо ссылки сами серверы (строки vless://, trojan://… или base64-блок).",
+            lastError
         )
+    }
+
+    /** Только ошибки транспорта. HTTP-отказы, ошибки разбора и проверки сертификатов не маскируем. */
+    private fun isTransportFailure(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is java.net.SocketException ||
+                current is java.net.SocketTimeoutException ||
+                current is java.net.ConnectException ||
+                current is java.net.UnknownHostException ||
+                current is java.io.EOFException
+            ) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun parseUserInfo(s: String): Info {

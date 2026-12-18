@@ -1,9 +1,11 @@
 package dev.mlbb.overlay
 
+import android.content.Context
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
+import java.net.URLConnection
 
 /**
  * HTTP для самого приложения (база DB-IP, обновления). Наше приложение в VPN
@@ -22,9 +24,24 @@ object Net {
         } else {
             u.openConnection()
         }
-        return (conn as HttpURLConnection).apply {
+        return configure(conn)
+    }
+
+    /**
+     * Открыть соединение через физическую сеть Android, минуя локальный SOCKS-вход VPN.
+     * Нужен как запасной маршрут, когда TLS-соединение через выбранный VPN-сервер
+     * закрывается ещё до ответа. Проверка TLS остаётся штатной.
+     */
+    fun openUnderlying(ctx: Context, url: String): HttpURLConnection {
+        val u = URL(url)
+        val network = ServerTester.underlying(ctx)
+        val conn = network?.openConnection(u) ?: u.openConnection()
+        return configure(conn)
+    }
+
+    private fun configure(conn: URLConnection): HttpURLConnection =
+        (conn as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
         }
-    }
 }
