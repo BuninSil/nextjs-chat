@@ -411,7 +411,11 @@ object ServerTester {
         }
         pool.shutdown()
         val completed = pool.awaitTermination(80, TimeUnit.SECONDS)
-        if (!completed) pool.shutdownNow()
+        if (!completed) {
+            // Поздние ответы зависших задач не должны попасть в рейтинг после возврата из функции.
+            measurementGeneration.compareAndSet(generation, generation + 1L)
+            pool.shutdownNow()
+        }
         val networkChanged = generation != measurementGeneration.get() || networkAtStart != netKey(ctx)
         val vpnChanged = p != null && (!BoxVpnService.isRunning || BoxVpnService.upAt != vpnStartedAt)
         if (!completed || networkChanged || vpnChanged) {
