@@ -2,6 +2,7 @@ package dev.mlbb.overlay
 
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -94,6 +95,53 @@ class SettingsActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun isXiaomiDevice(): Boolean {
+        val vendor = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
+        return listOf("xiaomi", "redmi", "poco").any { vendor.contains(it) }
+    }
+
+    private fun showXiaomiHelp() {
+        val items = arrayOf(
+            "Автозапуск Fast VPN",
+            "Контроль активности · без ограничений",
+            "Постоянный VPN",
+            "Показать инструкцию"
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Настройки Xiaomi / HyperOS")
+            .setItems(items) { _, which ->
+                val intent = when (which) {
+                    0 -> android.content.Intent("miui.intent.action.OP_AUTO_START")
+                    1 -> android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    2 -> android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
+                    else -> null
+                }
+                if (which == 3) {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Чтобы VPN не засыпал")
+                        .setMessage("1. Разреши Fast VPN автозапуск.\n2. В «Контроль активности» выбери «Нет ограничений».\n3. В системных настройках VPN включи «Постоянный VPN».\n4. Если нужна защита от утечек, включи «Блокировать соединения без VPN».\n\nНазвания пунктов могут отличаться в разных версиях MIUI/HyperOS.")
+                        .setPositiveButton("Понятно", null)
+                        .show()
+                    return@setItems
+                }
+                if (intent != null) {
+                    try {
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        AppLog.ui("открыты настройки Xiaomi: ${items[which]}")
+                    } catch (e: Exception) {
+                        AppLog.err("не удалось открыть настройки Xiaomi: ${items[which]}", e)
+                        try {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:$packageName")))
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 
@@ -280,6 +328,16 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         })
+
+        if (isXiaomiDevice()) {
+            root.addView(section("Совместимость устройства"))
+            root.addView(Ui.card(this).apply {
+                addView(linkRow("Настройки Xiaomi / HyperOS",
+                    "Автозапуск, ограничения батареи и постоянный VPN") {
+                    showXiaomiHelp()
+                })
+            })
+        }
 
         // ---------- Автоподключение ----------
         root.addView(section("Автоподключение"))
