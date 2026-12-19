@@ -63,6 +63,8 @@ object AppSettings {
     const val DNS_QUAD9 = 2
     const val DNS_SYSTEM = 3
     @Volatile var dnsMode = DNS_CLOUDFLARE
+    /** Пользовательские исключения: DIRECT / PROXY / BLOCK + домен или CIDR, по одной строке. */
+    @Volatile var customRules = ""
     /** Российские сайты (банки, Госуслуги, маркетплейсы…) — напрямую в режиме Rule. */
     @Volatile var ruDirect = true
     /** Блокировать рекламу и трекеры */
@@ -144,6 +146,7 @@ object AppSettings {
         ruDirect = p.getBoolean("ruDirect", true)
         routingMode = p.getInt("routingMode", ROUTE_RULE).takeIf { it in ROUTE_RULE..ROUTE_DIRECT } ?: ROUTE_RULE
         dnsMode = p.getInt("dnsMode", DNS_CLOUDFLARE).takeIf { it in DNS_CLOUDFLARE..DNS_SYSTEM } ?: DNS_CLOUDFLARE
+        customRules = p.getString("customRules", "") ?: ""
         autoOnMobile = p.getBoolean("autoOnMobile", false)
         autoOffWifi = p.getBoolean("autoOffWifi", true)
         appsMode = p.getInt("appsMode", APPS_ALL)
@@ -201,6 +204,7 @@ object AppSettings {
             .putBoolean("ruDirect", ruDirect)
             .putInt("routingMode", routingMode)
             .putInt("dnsMode", dnsMode)
+            .putString("customRules", customRules)
             .putBoolean("autoOnMobile", autoOnMobile)
             .putBoolean("autoOffWifi", autoOffWifi)
             .putInt("appsMode", appsMode)
