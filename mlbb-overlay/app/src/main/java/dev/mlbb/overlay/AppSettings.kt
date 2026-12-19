@@ -52,7 +52,12 @@ object AppSettings {
 
     @Volatile var autoCheckUpdates = true
 
-    /** Российские сайты (банки, Госуслуги, маркетплейсы…) — напрямую, мимо VPN */
+    /** Режим маршрутизации в простом VPN-профиле. */
+    const val ROUTE_RULE = 0
+    const val ROUTE_GLOBAL = 1
+    const val ROUTE_DIRECT = 2
+    @Volatile var routingMode = ROUTE_RULE
+    /** Российские сайты (банки, Госуслуги, маркетплейсы…) — напрямую в режиме Rule. */
     @Volatile var ruDirect = true
     /** Блокировать рекламу и трекеры */
     @Volatile var adBlock = false
@@ -131,6 +136,7 @@ object AppSettings {
         newDesign = p.getBoolean("newDesign", true)
         anim = p.getString("anim", ANIM_WARP)?.takeIf { it in setOf(ANIM_WARP, ANIM_GAUGE, ANIM_RADAR, ANIM_GLOBE) } ?: ANIM_WARP
         ruDirect = p.getBoolean("ruDirect", true)
+        routingMode = p.getInt("routingMode", ROUTE_RULE).takeIf { it in ROUTE_RULE..ROUTE_DIRECT } ?: ROUTE_RULE
         autoOnMobile = p.getBoolean("autoOnMobile", false)
         autoOffWifi = p.getBoolean("autoOffWifi", true)
         appsMode = p.getInt("appsMode", APPS_ALL)
@@ -186,6 +192,7 @@ object AppSettings {
             .putBoolean("newDesign", newDesign)
             .putString("anim", anim)
             .putBoolean("ruDirect", ruDirect)
+            .putInt("routingMode", routingMode)
             .putBoolean("autoOnMobile", autoOnMobile)
             .putBoolean("autoOffWifi", autoOffWifi)
             .putInt("appsMode", appsMode)
