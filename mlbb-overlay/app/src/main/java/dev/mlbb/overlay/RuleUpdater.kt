@@ -44,6 +44,13 @@ object RuleUpdater {
                     catch (e: Exception) { AppLog.add("RULE", "не удалось подготовить локальный набор ${source.name}: ${e.message}") }
                 }
             }
+            // Пустые локальные SRS v3 гарантируют, что опциональные rule-set уже есть в конфиге.
+            // Когда загрузка завершится, атомарная замена файла автоматически активирует watcher sing-box.
+            val emptySrsV3 = byteArrayOf(0x53, 0x52, 0x53, 0x03, 0x78, 0x9c.toByte(), 0x63, 0, 0, 0, 1, 0, 1)
+            listOf("telegram.srs", "ru-blocked.srs", "geoip_proxy.srs").forEach { name ->
+                val target = File(active, name)
+                if (!target.exists()) target.writeBytes(emptySrsV3)
+            }
         }
         return active.path
     }
