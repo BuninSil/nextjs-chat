@@ -11,7 +11,9 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Подбор сервера.
@@ -53,7 +55,14 @@ object ServerTester {
     }
 
     val results = Results()
+    private val measuring = AtomicBoolean(false)
+    private val measurementGeneration = AtomicLong(0L)
 
+    /** Отменить результаты текущего замера после смены сети или перезапуска VPN. */
+    fun invalidateMeasurements() {
+        measurementGeneration.incrementAndGet()
+        results.clear()
+    }
 
     /** Проверяемый сервер — только для замеров приложения, трафик пользователя не трогаем. */
     fun probe(p: BoxConfig.Ports, tag: String) = ClashApi.select(p.api, p.secret, "probe", tag)
@@ -349,6 +358,12 @@ object ServerTester {
      * теги от лучшего к худшему.
      */
     fun measure(ctx: Context, progress: (Int, Int) -> Unit): List<String> {
+        // Не допускаем параллельные прогоны: старый результат не должен перезаписать новый.
+        if (!measuring.compareAndSet(false, true)) return results.ranked()
+        val generation = measurementGeneration.get()
+        val networkAtStart = netKey(ctx)
+        val vpnStartedAt = BoxVpnService.upAt
+        try {
         // Резервные бесплатные серверы в обычный перебор не берём — они подключаются только
         // как крайний вариант, через [pickReserve]; иначе каждый замер пинговал бы их зря
         val nodes = Subscription.usable(ctx).filterNot { isSeparator(it) || Subscription.isReserve(it) }
@@ -362,6 +377,10 @@ object ServerTester {
         val pool = Executors.newFixedThreadPool(if (p != null) 20 else 16)
         for (n in nodes) {
             pool.execute {
+                if (generation != measurementGeneration.get()) {
+                    progress(done.incrementAndGet(), nodes.size)
+                    return@execute
+                }
                 val r: Result? = if (p != null) {
                     // Честно: задержка через туннель (2 замера на сервер — быстрее при полном переборе)
                     realDelay(p, n.tag, samples = 2)?.let { (median, jitter, lost) ->
@@ -386,13 +405,20 @@ object ServerTester {
                         Result(best, jitter, score)
                     }
                 }
-                results.put(n.tag, r)
+                if (generation == measurementGeneration.get()) results.put(n.tag, r)
                 progress(done.incrementAndGet(), nodes.size)
             }
         }
         pool.shutdown()
-        pool.awaitTermination(80, TimeUnit.SECONDS)
-        testing = false
+        val completed = pool.awaitTermination(80, TimeUnit.SECONDS)
+        if (!completed) pool.shutdownNow()
+        val networkChanged = generation != measurementGeneration.get() || networkAtStart != netKey(ctx)
+        val vpnChanged = p != null && (!BoxVpnService.isRunning || BoxVpnService.upAt != vpnStartedAt)
+        if (!completed || networkChanged || vpnChanged) {
+            results.clear()
+            AppLog.srv("замер отменён: сеть или VPN изменились либо проверка превысила лимит времени")
+            return emptyList()
+        }
         val byTag = nodes.associateBy { it.tag }
         var ranked = results.ranked()
         AppLog.srv("пинг до серверов: ответили ${ranked.size} из ${nodes.size} (сеть ${netKey(ctx)}); лучшие: " +
@@ -409,10 +435,21 @@ object ServerTester {
             // Автопилот: сначала то, что уже работало в этой сети, с учётом скорости
             ranked = Autopilot.order(ctx, other, byTag) { results[it]?.medianMs } + ru
         }
-        for (n in nodes) Autopilot.recordPing(ctx, n, results[n.tag]?.medianMs)
+        for (n in nodes) {
+            if (generation != measurementGeneration.get() || networkAtStart != netKey(ctx)) {
+                results.clear()
+                AppLog.srv("замер отменён: сеть изменилась во время сохранения результатов")
+                return emptyList()
+            }
+            Autopilot.recordPing(ctx, n, results[n.tag]?.medianMs)
+        }
         // Избранные пользователем — в начало, порядок внутри сохраняется
         val (fav, rest) = ranked.partition { tag -> byTag[tag]?.let { Subscription.isFavorite(it) } == true }
         return fav + rest
+        } finally {
+            testing = false
+            measuring.set(false)
+        }
     }
 
     /**

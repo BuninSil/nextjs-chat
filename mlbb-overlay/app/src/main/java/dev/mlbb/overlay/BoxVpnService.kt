@@ -323,6 +323,9 @@ class BoxVpnService : VpnService(), PlatformInterface {
     /** Будит проверку здоровья сразу после смены сети, не ожидая полного интервала сторожа. */
     private fun signalNetworkChange() {
         networkChangedAt = System.currentTimeMillis()
+        // Результаты замеров, начатых на предыдущей сети, больше не участвуют в автоподборе.
+        ServerTester.invalidateMeasurements()
+        Autopilot.invalidate()
         healthWake.release()
     }
 
