@@ -109,6 +109,7 @@ class DiagnosticsActivity : AppCompatActivity() {
                         }
                         addFile(db, "diagnostics.db")
                         addFile(log, "applog.txt")
+                        addFile(File(filesDir, CrashReport.GO), "go-panic.log")
                         zip.putNextEntry(ZipEntry("README.txt"))
                         zip.write(("Fast VPN diagnostic archive\n" +
                             "SQLite history: last 7 days, automatically size-limited.\n" +
