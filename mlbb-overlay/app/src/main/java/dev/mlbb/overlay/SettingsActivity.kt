@@ -50,6 +50,7 @@ class SettingsActivity : AppCompatActivity() {
     private var appsRow: LinearLayout? = null
     private var appsSub: TextView? = null
     private var routingSub: TextView? = null
+    private var dnsSub: TextView? = null
     private var lookSub: TextView? = null
     private var builtTheme = ""
 
@@ -66,6 +67,34 @@ class SettingsActivity : AppCompatActivity() {
         AppSettings.ROUTE_GLOBAL -> "Global · весь трафик через VPN"
         AppSettings.ROUTE_DIRECT -> "Direct · напрямую, без прокси"
         else -> "Rule · российские сайты напрямую, остальные по правилам"
+    }
+
+    private fun dnsSummary() = when (AppSettings.dnsMode) {
+        AppSettings.DNS_GOOGLE -> "Google DNS · 8.8.8.8"
+        AppSettings.DNS_QUAD9 -> "Quad9 · 9.9.9.9"
+        AppSettings.DNS_SYSTEM -> "Системный DNS оператора или Wi-Fi"
+        else -> "Cloudflare · 1.1.1.1"
+    }
+
+    private fun chooseDnsProfile() {
+        val options = arrayOf(
+            "Cloudflare · 1.1.1.1",
+            "Google · 8.8.8.8",
+            "Quad9 · 9.9.9.9",
+            "Системный DNS"
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("DNS-профиль")
+            .setSingleChoiceItems(options, AppSettings.dnsMode) { dialog, which ->
+                AppSettings.dnsMode = which
+                AppSettings.save(this)
+                vpnChanged = true
+                dnsSub?.text = dnsSummary()
+                AppLog.set("DNS-профиль", dnsSummary())
+                dialog.dismiss()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun chooseRoutingMode() {
@@ -174,6 +203,10 @@ class SettingsActivity : AppCompatActivity() {
                     AppSettings.ruDirect = it; vpnChanged = true
                 })
             }
+            addView(divider())
+            addView(linkRow("DNS-профиль", dnsSummary(), { dnsSub = it }) {
+                chooseDnsProfile()
+            })
             addView(divider())
             addView(switchRow("Блокировать рекламу и трекеры", "Рекламные и следящие домены не загружаются", AppSettings.adBlock) {
                 AppSettings.adBlock = it; vpnChanged = true
