@@ -58,6 +58,11 @@ object Backup {
         val extra = JSONObject()
         for (u in Subscription.extras(ctx)) Subscription.extraFile(ctx, u).takeIf { it.exists() }?.let { extra.put(u, it.readText()) }
         if (extra.length() > 0) o.put("extraSubscriptions", extra)
+        val profiles = JSONObject()
+        for (u in (listOf(AppSettings.subUrl) + Subscription.extras(ctx)).filter { it.startsWith("http") }) {
+            Subscription.providerProfile(ctx, u)?.let { profiles.put(u, it.toJson().toString()) }
+        }
+        if (profiles.length() > 0) o.put("providerProfiles", profiles)
         return o.toString(1)
     }
 
@@ -131,6 +136,9 @@ object Backup {
         o.optString("subInfo").takeIf { it.isNotBlank() }?.let { infoFile(ctx).writeText(it) } ?: infoFile(ctx).delete()
         o.optJSONObject("extraSubscriptions")?.let { extra ->
             for (u in extra.keys()) Subscription.extraFile(ctx, u).writeText(extra.getString(u))
+        }
+        o.optJSONObject("providerProfiles")?.let { profiles ->
+            for (u in profiles.keys()) Subscription.saveProviderProfile(ctx, u, profiles.getString(u))
         }
 
         AppSettings.load(ctx)
