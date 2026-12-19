@@ -514,7 +514,9 @@ class BoxVpnService : VpnService(), PlatformInterface {
     }
 
     private fun startBox(token: Long) {
+        val startElapsed = android.os.SystemClock.elapsedRealtime()
         try {
+            AppLog.vpn("этап=start_begin · generation=$token · сеть=${ServerTester.netKey(this)} · экран=$screenInteractive · doze=$deviceIdle")
             ensureStartAllowed(token)
             lastError = null
             VpnLog.clear()
@@ -535,10 +537,15 @@ class BoxVpnService : VpnService(), PlatformInterface {
             val xrayPorts = xrayNodes.associate { it.tag to freePort() }
             // Обход: сразу способ, найденный лабораторией для этой сети
             XrayCore.presetBypassParams(Autopilot.bypassBest(this)?.params())
+            val xrayStartAt = android.os.SystemClock.elapsedRealtime()
+            AppLog.vpn("этап=xray_start · узлов=${xrayPorts.size} · обход=${bypassPort != null}")
             XrayCore.start(this, nodes.filter { it.tag in xrayPorts }.associate { it.tag to (it.xrayLink!! to xrayPorts.getValue(it.tag)) }, bypassPort)
+            AppLog.vpn("этап=xray_ready · заняло ${android.os.SystemClock.elapsedRealtime() - xrayStartAt} мс")
             ensureStartAllowed(token)
 
             if (!setupDone) {
+                val setupAt = android.os.SystemClock.elapsedRealtime()
+                AppLog.vpn("этап=libbox_setup_begin")
                 val work = File(filesDir, "box").apply { mkdirs() }
                 Libbox.setup(SetupOptions().apply {
                     basePath = filesDir.path
@@ -551,6 +558,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 } catch (_: Exception) {
                 }
                 setupDone = true
+                AppLog.vpn("этап=libbox_setup_ready · заняло ${android.os.SystemClock.elapsedRealtime() - setupAt} мс")
             }
 
             val secret = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -598,6 +606,8 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 "стек ${if (AppSettings.compatStack) "gvisor (совместимость)" else "mixed"}")
             var first: BoxService? = null
             ensureStartAllowed(token)
+            val coreStartAt = android.os.SystemClock.elapsedRealtime()
+            AppLog.vpn("этап=sing_box_start_begin · cache=true · узлов=${usable.size}")
             val service = try {
                 Libbox.newService(config(cacheFile.path), this).also { first = it; it.start() }
             } catch (e: Exception) {
@@ -608,8 +618,10 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 tunPfd = null
                 cacheFile.delete()
                 ensureStartAllowed(token)
+                AppLog.vpn("этап=sing_box_start_retry · cache=false")
                 Libbox.newService(config(""), this).also { it.start() }
             }
+            AppLog.vpn("этап=sing_box_started · заняло ${android.os.SystemClock.elapsedRealtime() - coreStartAt} мс")
             synchronized(startLock) {
                 if (stopRequested) {
                     try { service.close() } catch (_: Exception) {}
@@ -623,12 +635,13 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 isRunning = true
                 upAt = System.currentTimeMillis()
             }
-            AppLog.vpn("VPN работает")
+            AppLog.vpn("VPN работает · полное время запуска ${android.os.SystemClock.elapsedRealtime() - startElapsed} мс · TUN=${tunPfd != null} · порты API/SOCKS назначены")
             // Ядро помнит выбор серверов с прошлого запуска (кэш) — ставим нынешний явно:
             // номера серверов после обновления подписки могли сменить смысл
             Thread {
-                ClashApi.select(p.api, p.secret, "proxy", selected)
-                ClashApi.select(p.api, p.secret, "probe", selected)
+                val mainSelected = ClashApi.select(p.api, p.secret, "proxy", selected)
+                val probeSelected = ClashApi.select(p.api, p.secret, "probe", selected)
+                AppLog.vpn("селекторы после запуска: proxy=$mainSelected probe=$probeSelected")
                 if (abroad != null) {
                     ClashApi.select(p.api, p.secret, "abroad", abroad)
                     ClashApi.select(p.api, p.secret, "lowping", lowPing?.takeIf { t -> usable.any { it.tag == t } } ?: abroad)
@@ -640,6 +653,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             // Оверлей и лог: читаем соединения игры у своего же ядра
             if (AppSettings.gameMode) MonitorService.start(this, p.api, p.secret, p.mixed)
         } catch (e: Exception) {
+            AppLog.err("этап запуска VPN завершился ошибкой · elapsed=${android.os.SystemClock.elapsedRealtime() - startElapsed} мс · generation=$token", e)
             if (stopRequested || e is StartCancelledException) {
                 AppLog.vpn("запуск VPN отменён до завершения")
                 stopBox()
@@ -791,6 +805,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             }
             tunPfd = pfd
         }
+        AppLog.vpn("этап=tun_established · mtu=${options.mtu} · ipv6=${hasV6} · auto_route=${options.autoRoute}")
         return pfd.fd
     }
 
