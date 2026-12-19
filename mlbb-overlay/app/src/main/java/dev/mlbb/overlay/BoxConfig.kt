@@ -327,16 +327,10 @@ object BoxConfig {
         // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
         // сервер, а на время проверки — проверяемый
         rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
-        if (adBlock) {
-            // Статический набор из APK — fallback; свежий список обновляется ядром раз в сутки.
-            val adsTags = JSONArray()
-            if (rulesPath.isNotEmpty()) {
-                ruleSet("ads", "geosite-category-ads-all.srs")
-                adsTags.put("ads")
-            }
-            remoteRuleSet("ads-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs")
-            adsTags.put("ads-updated")
-            rules.put(JSONObject().put("rule_set", adsTags).put("action", "reject"))
+        if (adBlock && rulesPath.isNotEmpty() && java.io.File(rulesPath, "geosite-category-ads-all.srs").exists()) {
+            // Активный локальный набор обновляется приложением атомарно; ядро не зависит от сети при старте.
+            ruleSet("ads", "geosite-category-ads-all.srs")
+            rules.put(JSONObject().put("rule_set", JSONArray().put("ads")).put("action", "reject"))
         }
 
         if (lowTag != null && ruleRouting) {
@@ -382,24 +376,20 @@ object BoxConfig {
         if (abroadTag != null && ruleRouting && !ruDirect) {
             // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный).
             rules.put(JSONObject().put("domain_suffix", RU_SUFFIXES).put("outbound", "proxy"))
-            val ruTags = JSONArray()
-            if (rulesPath.isNotEmpty()) {
+            if (rulesPath.isNotEmpty() && java.io.File(rulesPath, "geosite-category-ru.srs").exists()) {
                 ruleSet("ru", "geosite-category-ru.srs")
-                ruTags.put("ru")
+                rules.put(JSONObject().put("rule_set", JSONArray().put("ru")).put("outbound", "proxy"))
             }
-            rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "proxy"))
         }
         if (ruleRouting && ruDirect) {
             // Российские сайты напрямую: банки и Госуслуги не пускают с зарубежных адресов, а
             // маркетплейсы и видео быстрее без лишнего круга. Только по доменам — российские IP
             // (в том числе серверы игр) не трогаем, они идут как раньше.
             rules.put(JSONObject().put("domain_suffix", RU_SUFFIXES).put("outbound", "direct"))
-            val ruTags = JSONArray()
-            if (rulesPath.isNotEmpty()) {
+            if (rulesPath.isNotEmpty() && java.io.File(rulesPath, "geosite-category-ru.srs").exists()) {
                 ruleSet("ru", "geosite-category-ru.srs")
-                ruTags.put("ru")
+                rules.put(JSONObject().put("rule_set", JSONArray().put("ru")).put("outbound", "direct"))
             }
-            rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "direct"))
         }
         if (gameMode && battleDirect) {
             // Матч напрямую: UDP игры мимо туннеля (минимальный пинг, если оператор пускает)
@@ -423,11 +413,8 @@ object BoxConfig {
                 .put(JSONObject().put("outbound", "any").put("server", "local"))
                 .apply {
                     // Реклама — отказ уже на DNS: приложение сразу понимает, что адреса нет, и не ждёт.
-                    if (adBlock) {
-                        val adsDnsTags = JSONArray()
-                        if (rulesPath.isNotEmpty()) adsDnsTags.put("ads")
-                        adsDnsTags.put("ads-updated")
-                        put(JSONObject().put("rule_set", adsDnsTags).put("action", "reject"))
+                    if (adBlock && rulesPath.isNotEmpty() && java.io.File(rulesPath, "geosite-category-ads-all.srs").exists()) {
+                        put(JSONObject().put("rule_set", JSONArray().put("ads")).put("action", "reject"))
                     }
                 }
                 .put(JSONObject().put("query_type", JSONArray().put("A").put("AAAA")).put("server", "fakeip")))
