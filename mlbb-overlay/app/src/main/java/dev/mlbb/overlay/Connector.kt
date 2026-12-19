@@ -374,7 +374,7 @@ object Connector {
             val quick = Autopilot.order(ctx, byTag.keys.toList(), byTag) { ServerTester.results[it]?.medianMs }
             busyText = "Проверяю сервер…"
             if (quick.isNotEmpty()) ServerTester.pickWorking(ctx, quick)
-            if (!ServerTester.alive(AppSettings.selectedTag) && AppSettings.freeReserve && ServerTester.internetUp(ctx)) {
+            if (!ServerTester.alive(AppSettings.selectedTag) && AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)) {
                 busyText = "Серверы не отвечают — пробую резервные…"; Widget.update(ctx)
                 ServerTester.pickReserve(ctx)?.let {
                     notifyBypass(ctx, "Включён резервный сервер",
@@ -778,7 +778,7 @@ object Connector {
                     }
                     // Ни один сервер подписки не ожил, а резерв включён — крайний вариант
                     if (BoxVpnService.isRunning && !ServerTester.alive(AppSettings.selectedTag) &&
-                        AppSettings.freeReserve && ServerTester.internetUp(ctx)
+                        AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)
                     ) {
                         busyText = "Серверы не отвечают — пробую резервные…"
                         Widget.update(ctx)
