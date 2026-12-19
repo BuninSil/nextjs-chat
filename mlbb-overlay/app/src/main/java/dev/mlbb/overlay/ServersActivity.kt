@@ -301,6 +301,10 @@ class ServersActivity : AppCompatActivity() {
     private fun pickBypass() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val turningOff = AppSettings.selectedTag == XrayCore.BYPASS
+        if (!turningOff && !Subscription.featureAllowed(this, "bypass")) {
+            Toast.makeText(this, "Провайдер не разрешает режим обхода", Toast.LENGTH_LONG).show()
+            return
+        }
         if (turningOff) {
             // Выключаем обход — обратно на сервер, который был до него, и автовыбор, если был включён
             val before = prefs.getString("beforeBypass", null)
