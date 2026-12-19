@@ -1,0 +1,173 @@
+package dev.mlbb.overlay
+
+import android.content.Context
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.InflaterInputStream
+
+/**
+ * Downloads rule sets outside sing-box startup. sing-box 1.11.x cannot use initial_path,
+ * so a cold remote rule-set fetch can prevent the whole core from starting. Keep local
+ * files in the config and replace them atomically after validating the SRS container.
+ */
+object RuleUpdater {
+    private data class Source(val file: String, val url: String)
+
+    private val sources = listOf(
+        Source("geosite-category-ru.srs", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ru.srs"),
+        Source("geosite-category-ads-all.srs", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs"),
+        Source("telegram.srs", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/telegram.srs"),
+        Source("ru-blocked.srs", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/ru-blocked.srs"),
+        Source("geoip_proxy.srs", "https://github.com/Aligotr/rule-set-ru/releases/latest/download/geoip_proxy.srs"),
+    )
+    private const val UPDATE_INTERVAL = 24L * 60L * 60L * 1000L
+    private const val MAX_COMPRESSED = 40 * 1024 * 1024
+    private const val MAX_EXPANDED = 160L * 1024L * 1024L
+    private val running = AtomicBoolean(false)
+    private val fileLock = Any()
+
+    /** Active path: bundled files are copied once, then remote updates replace these local files. */
+    fun prepare(ctx: Context): String {
+        val bundled = File(BoxConfig.rulesDir(ctx))
+        val active = File(ctx.filesDir, "rules-active").apply { mkdirs() }
+        synchronized(fileLock) {
+            bundled.listFiles()?.filter { it.isFile && it.extension == "srs" }?.forEach { source ->
+                val target = File(active, source.name)
+                if (!target.exists()) {
+                    try { source.copyTo(target, overwrite = false) }
+                    catch (e: Exception) { AppLog.add("RULE", "не удалось подготовить локальный набор ${source.name}: ${e.message}") }
+                }
+            }
+        }
+        return active.path
+    }
+
+    fun updateInBackground(ctx: Context, force: Boolean = false) {
+        if (!running.compareAndSet(false, true)) return
+        Thread({
+            try { update(ctx.applicationContext, force) }
+            catch (e: Exception) { AppLog.err("обновление наборов правил завершилось ошибкой", e) }
+            finally { running.set(false) }
+        }, "FastVPN-RuleUpdater").apply { isDaemon = true; start() }
+    }
+
+    private fun update(ctx: Context, force: Boolean) {
+        val dir = File(prepare(ctx))
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        AppLog.add("RULE", "проверка обновлений правил · force=$force · наборов=${sources.size}")
+        for (source in sources) {
+            val target = File(dir, source.file)
+            val last = prefs.getLong("ruleAt:${source.file}", 0L)
+            if (!force && target.exists() && System.currentTimeMillis() - last < UPDATE_INTERVAL) continue
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(source.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5_000
+                    readTimeout = 12_000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "FastVPN/${BuildConfig.VERSION_NAME}")
+                    prefs.getString("ruleEtag:${source.file}", null)?.let { setRequestProperty("If-None-Match", it) }
+                }
+                val status = connection.responseCode
+                if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis()).apply()
+                    AppLog.add("RULE", "набор актуален · ${source.file} · HTTP 304")
+                    continue
+                }
+                if (status != HttpURLConnection.HTTP_OK) throw IOException("HTTP $status")
+                val bytes = connection.inputStream.use { readBounded(it, MAX_COMPRESSED) }
+                val version = validateSrs(bytes)
+                val temp = File(dir, "${source.file}.tmp")
+                val backup = File(dir, "${source.file}.bak")
+                temp.delete()
+                temp.writeBytes(bytes)
+                synchronized(fileLock) {
+                    if (target.exists()) target.copyTo(backup, overwrite = true)
+                    if (!temp.renameTo(target)) throw IOException("не удалось атомарно заменить файл")
+                    File(dir, "${source.file}.pending").writeText(System.currentTimeMillis().toString())
+                }
+                val edit = prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis())
+                connection.getHeaderField("ETag")?.let { edit.putString("ruleEtag:${source.file}", it) }
+                edit.apply()
+                AppLog.add("RULE", "набор обновлён · ${source.file} · bytes=${bytes.size} · SRS v$version · backup=${backup.exists()}")
+            } catch (e: Exception) {
+                AppLog.add("RULE", "обновление не удалось · ${source.file} · fallback=${target.exists()} · ${e.javaClass.simpleName}: ${e.message?.take(180)}")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8_192)
+        var total = 0
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) throw IOException("rule-set слишком большой")
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    /** Проверяем magic SRS, версию, zlib-поток и его целостность до замены активного файла. */
+    private fun validateSrs(bytes: ByteArray): Int {
+        if (bytes.size < 8 || bytes[0] != 0x53.toByte() || bytes[1] != 0x52.toByte() || bytes[2] != 0x53.toByte()) {
+            throw IOException("неверная сигнатура SRS")
+        }
+        val version = bytes[3].toInt() and 0xff
+        // Встроенное ядро приложения — sing-box 1.11.x, который поддерживает rule-set версии 1–3.
+        if (version !in 1..3) throw IOException("неподдерживаемая версия SRS: $version")
+        var expanded = 0L
+        var firstByte = false
+        InflaterInputStream(ByteArrayInputStream(bytes, 4, bytes.size - 4)).use { input ->
+            val buffer = ByteArray(8_192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) firstByte = true
+                expanded += n
+                if (expanded > MAX_EXPANDED) throw IOException("распакованный rule-set слишком большой")
+            }
+        }
+        if (!firstByte) throw IOException("пустой или повреждённый SRS")
+        return version
+    }
+
+    /** Вызывается после успешного старта ядра: новые правила приняты, pending-маркеры больше не нужны. */
+    fun markCoreStarted(ctx: Context) {
+        synchronized(fileLock) {
+            File(prepare(ctx)).listFiles()?.filter { it.name.endsWith(".pending") }?.forEach { it.delete() }
+        }
+    }
+
+    /** Если ядро не стартовало после обновления, вернуть последнюю рабочую версию и повторить запуск. */
+    fun rollbackPending(ctx: Context): Boolean {
+        var rolledBack = false
+        synchronized(fileLock) {
+            val dir = File(prepare(ctx))
+            dir.listFiles()?.filter { it.name.endsWith(".pending") }?.forEach { marker ->
+                val name = marker.name.removeSuffix(".pending")
+                val target = File(dir, name)
+                val backup = File(dir, "$name.bak")
+                try {
+                    if (backup.exists()) backup.copyTo(target, overwrite = true) else target.delete()
+                    marker.delete()
+                    rolledBack = true
+                    AppLog.add("RULE", "откат набора после ошибки старта ядра · $name · backup=${backup.exists()}")
+                } catch (e: Exception) {
+                    AppLog.err("не удалось откатить набор правил $name", e)
+                }
+            }
+        }
+        return rolledBack
+    }
+}
