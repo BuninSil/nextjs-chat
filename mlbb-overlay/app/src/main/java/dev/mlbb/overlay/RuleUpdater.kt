@@ -157,13 +157,15 @@ object RuleUpdater {
 
     /** Вызывается после успешного старта ядра: новые правила приняты, pending-маркеры больше не нужны. */
     fun markCoreStarted(ctx: Context) {
-        synchronized(fileLock) {
-            File(prepare(ctx)).listFiles()?.filter { it.name.endsWith(".pending") }?.forEach { it.delete() }
+        synchronized(updateLock) {
+            synchronized(fileLock) {
+                File(prepare(ctx)).listFiles()?.filter { it.name.endsWith(".pending") }?.forEach { it.delete() }
+            }
         }
     }
 
     /** Если ядро не стартовало после обновления, вернуть последнюю рабочую версию и повторить запуск. */
-    fun rollbackPending(ctx: Context): Boolean {
+    fun rollbackPending(ctx: Context): Boolean = synchronized(updateLock) {
         var rolledBack = false
         synchronized(fileLock) {
             val dir = File(prepare(ctx))
@@ -181,6 +183,6 @@ object RuleUpdater {
                 }
             }
         }
-        return rolledBack
+        rolledBack
     }
 }
