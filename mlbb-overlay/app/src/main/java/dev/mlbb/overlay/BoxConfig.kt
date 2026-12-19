@@ -266,12 +266,6 @@ object BoxConfig {
             ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
                 .put("path", "$rulesPath/$file"))
         }
-        // Обновляемые наборы загружаются ядром напрямую, а локальные наборы из APK остаются
-        // резервом на случай недоступности GitHub/внешнего источника.
-        fun remoteRuleSet(tag: String, url: String) {
-            ruleSets.put(JSONObject().put("type", "remote").put("tag", tag).put("format", "binary")
-                .put("url", url).put("download_detour", "direct").put("update_interval", "24h"))
-        }
         // Пользовательские исключения применяются раньше встроенных правил Telegram/РФ/блокировок.
         // Формат: DIRECT example.org, PROXY 203.0.113.0/24, BLOCK ads.example.org.
         var customRuleCount = 0
@@ -317,8 +311,10 @@ object BoxConfig {
             if (hasV6) rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS6).put("outbound", "direct"))
             rules.put(JSONObject().put("domain_suffix", TG_DOMAINS).put("outbound", "tg"))
             rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS).put("outbound", "tg"))
-            remoteRuleSet("telegram-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/telegram.srs")
-            rules.put(JSONObject().put("rule_set", JSONArray().put("telegram-updated")).put("outbound", "tg"))
+            if (rulesPath.isNotEmpty() && java.io.File(rulesPath, "telegram.srs").exists()) {
+                ruleSet("telegram-updated", "telegram.srs")
+                rules.put(JSONObject().put("rule_set", JSONArray().put("telegram-updated")).put("outbound", "tg"))
+            }
         }
         if (!directRouting) {
             // В режимах с прокси IPv6 не проксируем (у многих серверов его нет): приложение идёт по IPv4.
@@ -373,11 +369,15 @@ object BoxConfig {
             // (Telegram разведён выше по маршруту «tg»). Статические домены остаются fallback.
             rules.put(JSONObject().put("package_name", BLOCKED_PACKAGES).put("outbound", "abroad"))
             rules.put(JSONObject().put("domain_suffix", BLOCKED_DOMAINS).put("outbound", "abroad"))
-            remoteRuleSet("blocked-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/ru-blocked.srs")
-            rules.put(JSONObject().put("rule_set", JSONArray().put("blocked-updated")).put("outbound", "abroad"))
+            if (rulesPath.isNotEmpty() && java.io.File(rulesPath, "ru-blocked.srs").exists()) {
+                ruleSet("blocked-updated", "ru-blocked.srs")
+                rules.put(JSONObject().put("rule_set", JSONArray().put("blocked-updated")).put("outbound", "abroad"))
+            }
             // Отдельный GeoIP-набор покрывает заблокированные IP/подсети, которых нет в доменных списках.
-            remoteRuleSet("geoip-proxy-updated", "https://github.com/Aligotr/rule-set-ru/releases/latest/download/geoip_proxy.srs")
-            rules.put(JSONObject().put("rule_set", JSONArray().put("geoip-proxy-updated")).put("outbound", "abroad"))
+            if (rulesPath.isNotEmpty() && java.io.File(rulesPath, "geoip_proxy.srs").exists()) {
+                ruleSet("geoip-proxy-updated", "geoip_proxy.srs")
+                rules.put(JSONObject().put("rule_set", JSONArray().put("geoip-proxy-updated")).put("outbound", "abroad"))
+            }
         }
         if (abroadTag != null && ruleRouting && !ruDirect) {
             // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный).
@@ -387,8 +387,6 @@ object BoxConfig {
                 ruleSet("ru", "geosite-category-ru.srs")
                 ruTags.put("ru")
             }
-            remoteRuleSet("ru-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ru.srs")
-            ruTags.put("ru-updated")
             rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "proxy"))
         }
         if (ruleRouting && ruDirect) {
@@ -401,8 +399,6 @@ object BoxConfig {
                 ruleSet("ru", "geosite-category-ru.srs")
                 ruTags.put("ru")
             }
-            remoteRuleSet("ru-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ru.srs")
-            ruTags.put("ru-updated")
             rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "direct"))
         }
         if (gameMode && battleDirect) {
