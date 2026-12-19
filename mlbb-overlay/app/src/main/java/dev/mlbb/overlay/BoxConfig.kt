@@ -282,10 +282,22 @@ object BoxConfig {
             ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
                 .put("path", "$rulesPath/$file"))
         }
-        if (adBlock && rulesPath.isNotEmpty()) {
-            // Реклама и трекеры — соединение отклоняется
-            ruleSet("ads", "geosite-category-ads-all.srs")
-            rules.put(JSONObject().put("rule_set", JSONArray().put("ads")).put("action", "reject"))
+        // Обновляемые наборы загружаются ядром напрямую, а локальные наборы из APK остаются
+        // резервом на случай недоступности GitHub/внешнего источника.
+        fun remoteRuleSet(tag: String, url: String) {
+            ruleSets.put(JSONObject().put("type", "remote").put("tag", tag).put("format", "binary")
+                .put("url", url).put("download_detour", "direct").put("update_interval", "24h"))
+        }
+        if (adBlock) {
+            // Статический набор из APK — fallback; свежий список обновляется ядром раз в сутки.
+            val adsTags = JSONArray()
+            if (rulesPath.isNotEmpty()) {
+                ruleSet("ads", "geosite-category-ads-all.srs")
+                adsTags.put("ads")
+            }
+            remoteRuleSet("ads-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs")
+            adsTags.put("ads-updated")
+            rules.put(JSONObject().put("rule_set", adsTags).put("action", "reject"))
         }
         if (lowTag != null && ruleRouting) {
             // QUIC (UDP 443) через сервер: у VLESS/Trojan UDP идёт хуже TCP — видео грузится
@@ -314,27 +326,37 @@ object BoxConfig {
         }
         if (abroadTag != null && ruleRouting) {
             // YouTube, Meta, X и другие заблокированные сервисы — через зарубежный выход
-            // (Telegram разведён выше по маршруту «tg»)
+            // (Telegram разведён выше по маршруту «tg»). Статические домены остаются fallback.
             rules.put(JSONObject().put("package_name", BLOCKED_PACKAGES).put("outbound", "abroad"))
             rules.put(JSONObject().put("domain_suffix", BLOCKED_DOMAINS).put("outbound", "abroad"))
+            remoteRuleSet("blocked-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/ru-blocked.srs")
+            rules.put(JSONObject().put("rule_set", JSONArray().put("blocked-updated")).put("outbound", "abroad"))
         }
         if (abroadTag != null && ruleRouting && !ruDirect) {
-            // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный)
+            // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный).
             rules.put(JSONObject().put("domain_suffix", RU_SUFFIXES).put("outbound", "proxy"))
+            val ruTags = JSONArray()
             if (rulesPath.isNotEmpty()) {
                 ruleSet("ru", "geosite-category-ru.srs")
-                rules.put(JSONObject().put("rule_set", JSONArray().put("ru")).put("outbound", "proxy"))
+                ruTags.put("ru")
             }
+            remoteRuleSet("ru-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ru.srs")
+            ruTags.put("ru-updated")
+            rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "proxy"))
         }
         if (ruleRouting && ruDirect) {
             // Российские сайты напрямую: банки и Госуслуги не пускают с зарубежных адресов, а
             // маркетплейсы и видео быстрее без лишнего круга. Только по доменам — российские IP
             // (в том числе серверы игр) не трогаем, они идут как раньше.
             rules.put(JSONObject().put("domain_suffix", RU_SUFFIXES).put("outbound", "direct"))
+            val ruTags = JSONArray()
             if (rulesPath.isNotEmpty()) {
                 ruleSet("ru", "geosite-category-ru.srs")
-                rules.put(JSONObject().put("rule_set", JSONArray().put("ru")).put("outbound", "direct"))
+                ruTags.put("ru")
             }
+            remoteRuleSet("ru-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ru.srs")
+            ruTags.put("ru-updated")
+            rules.put(JSONObject().put("rule_set", ruTags).put("outbound", "direct"))
         }
         if (gameMode && battleDirect) {
             // Матч напрямую: UDP игры мимо туннеля (минимальный пинг, если оператор пускает)
