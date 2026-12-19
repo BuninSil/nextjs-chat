@@ -579,6 +579,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 else ServerTester.abroadFor(this, selected).takeIf { !bypass || it != XrayCore.BYPASS }
             val lowPing = if (AppSettings.autoSelect) ServerTester.lowTag else null
             val cacheFile = File(filesDir, "box-cache.db")
+            val customRulesForConfig = if (!AppSettings.gameMode && Subscription.featureAllowed(this, "custom-rules")) AppSettings.customRules else ""
             fun config(cachePath: String) = BoxConfig.build(
                 nodes, selected, p, packageName,
                 onlyGame = AppSettings.onlyGame, battleDirect = AppSettings.battleDirect,
@@ -598,12 +599,13 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 routingMode = if (AppSettings.gameMode) AppSettings.ROUTE_RULE
                     else Subscription.effectiveRoutingMode(this, AppSettings.routingMode),
                 dnsMode = AppSettings.dnsMode,
+                customRules = customRulesForConfig,
             )
             AppLog.vpn("конфиг: сервер «${AppLog.name(this, selected)}», серверов ${usable.size} (XHTTP через Xray: ${xrayPorts.size}), " +
                 "игровой ${AppSettings.gameMode}, только игра ${AppSettings.onlyGame}, матч напрямую ${AppSettings.battleDirect}, " +
                 "маршрутизация ${if (AppSettings.gameMode) "игровые правила" else when (Subscription.effectiveRoutingMode(this, AppSettings.routingMode)) { AppSettings.ROUTE_GLOBAL -> "Global"; AppSettings.ROUTE_DIRECT -> "Direct"; else -> "Rule" }}, " +
                 "DNS ${when (AppSettings.dnsMode) { AppSettings.DNS_GOOGLE -> "Google"; AppSettings.DNS_QUAD9 -> "Quad9"; AppSettings.DNS_SYSTEM -> "системный"; else -> "Cloudflare" }}, " +
-                "adblock разрешён провайдером=${Subscription.featureAllowed(this, "adblock")}, " +
+                "adblock разрешён провайдером=${Subscription.featureAllowed(this, "adblock")}, пользовательских правил=${customRulesForConfig.lineSequence().count { it.substringBefore('#').isNotBlank() }}, " +
                 "РФ напрямую ${AppSettings.ruDirect}, реклама ${AppSettings.adBlock}, приложения режим ${AppSettings.appsMode} (${AppSettings.appsList.size}), " +
                 "стек ${if (AppSettings.compatStack) "gvisor (совместимость)" else "mixed"}")
             var first: BoxService? = null
