@@ -595,8 +595,8 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 lowPing = lowPing,
                 cachePath = cachePath,
                 hasV6 = hasNetworkV6(),
-                routingMode = Subscription.effectiveRoutingMode(this,
-                    if (AppSettings.gameMode) AppSettings.ROUTE_RULE else AppSettings.routingMode),
+                routingMode = if (AppSettings.gameMode) AppSettings.ROUTE_RULE
+                    else Subscription.effectiveRoutingMode(this, AppSettings.routingMode),
                 dnsMode = AppSettings.dnsMode,
             )
             AppLog.vpn("конфиг: сервер «${AppLog.name(this, selected)}», серверов ${usable.size} (XHTTP через Xray: ${xrayPorts.size}), " +
