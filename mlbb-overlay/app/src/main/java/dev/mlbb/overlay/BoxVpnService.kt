@@ -588,10 +588,12 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 cachePath = cachePath,
                 hasV6 = hasNetworkV6(),
                 routingMode = if (AppSettings.gameMode) AppSettings.ROUTE_RULE else AppSettings.routingMode,
+                dnsMode = AppSettings.dnsMode,
             )
             AppLog.vpn("конфиг: сервер «${AppLog.name(this, selected)}», серверов ${usable.size} (XHTTP через Xray: ${xrayPorts.size}), " +
                 "игровой ${AppSettings.gameMode}, только игра ${AppSettings.onlyGame}, матч напрямую ${AppSettings.battleDirect}, " +
                 "маршрутизация ${if (AppSettings.gameMode) "игровые правила" else when (AppSettings.routingMode) { AppSettings.ROUTE_GLOBAL -> "Global"; AppSettings.ROUTE_DIRECT -> "Direct"; else -> "Rule" }}, " +
+                "DNS ${when (AppSettings.dnsMode) { AppSettings.DNS_GOOGLE -> "Google"; AppSettings.DNS_QUAD9 -> "Quad9"; AppSettings.DNS_SYSTEM -> "системный"; else -> "Cloudflare" }}, " +
                 "РФ напрямую ${AppSettings.ruDirect}, реклама ${AppSettings.adBlock}, приложения режим ${AppSettings.appsMode} (${AppSettings.appsList.size}), " +
                 "стек ${if (AppSettings.compatStack) "gvisor (совместимость)" else "mixed"}")
             var first: BoxService? = null
