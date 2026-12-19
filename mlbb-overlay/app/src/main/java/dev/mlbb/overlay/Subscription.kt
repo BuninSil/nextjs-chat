@@ -71,7 +71,7 @@ object Subscription {
                 val featuresRaw = header("x-fastvpn-features")
                 return ProviderProfile(
                     title = (header("profile-title") ?: header("x-fastvpn-provider-name"))
-                        ?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: AppLog.host(url),
+                        ?.trim()?.replace(Regex("[\\r\\n\\t]"), " ")?.take(100)?.takeIf { it.isNotEmpty() } ?: AppLog.host(url),
                     website = url(header("profile-web-page-url")),
                     supportUrl = url(header("x-fastvpn-support-url")),
                     logoUrl = url(header("x-fastvpn-logo")),
@@ -388,6 +388,7 @@ object Subscription {
             val next = extras(ctx).firstOrNull()
             file(ctx).delete()
             infoFile(ctx).delete()
+            providerFile(ctx, u).delete()
             info = null
             if (next != null) {
                 extraFile(ctx, next).takeIf { it.exists() }?.renameTo(file(ctx))
@@ -400,6 +401,7 @@ object Subscription {
         } else {
             extraFile(ctx, u).delete()
             extraInfoFile(ctx, u).delete()
+            providerFile(ctx, u).delete()
             saveExtras(ctx, extras(ctx) - u)
         }
         setNodes(ctx, combined(ctx))
