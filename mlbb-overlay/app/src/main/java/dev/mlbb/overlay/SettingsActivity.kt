@@ -49,6 +49,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private var appsRow: LinearLayout? = null
     private var appsSub: TextView? = null
+    private var routingSub: TextView? = null
     private var lookSub: TextView? = null
     private var builtTheme = ""
 
@@ -59,6 +60,32 @@ class SettingsActivity : AppCompatActivity() {
         AppSettings.APPS_ONLY -> "Только выбранные (${AppSettings.appsList.size})"
         AppSettings.APPS_EXCEPT -> "Все, кроме выбранных (${AppSettings.appsList.size})"
         else -> "Все приложения"
+    }
+
+    private fun routingSummary() = when (AppSettings.routingMode) {
+        AppSettings.ROUTE_GLOBAL -> "Global · весь трафик через VPN"
+        AppSettings.ROUTE_DIRECT -> "Direct · напрямую, без прокси"
+        else -> "Rule · российские сайты напрямую, остальные по правилам"
+    }
+
+    private fun chooseRoutingMode() {
+        val options = arrayOf(
+            "Rule · российские сайты напрямую, остальные через VPN",
+            "Global · весь интернет через выбранный сервер",
+            "Direct · весь трафик напрямую, без прокси"
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Режим маршрутизации")
+            .setSingleChoiceItems(options, AppSettings.routingMode) { dialog, which ->
+                AppSettings.routingMode = which
+                AppSettings.save(this)
+                vpnChanged = true
+                routingSub?.text = routingSummary()
+                AppLog.set("режим маршрутизации", routingSummary())
+                dialog.dismiss()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     /** Строка-ссылка на отдельный экран: заголовок, текущее значение и стрелка. */
@@ -136,11 +163,17 @@ class SettingsActivity : AppCompatActivity() {
                 AppSettings.autoSelect = it
             })
             addView(divider())
-            addView(switchRow("Российские сайты напрямую",
-                "Банки, Госуслуги, маркетплейсы, Яндекс и VK — мимо VPN: работают как без него, VPN можно не выключать",
-                AppSettings.ruDirect) {
-                AppSettings.ruDirect = it; vpnChanged = true
-            })
+            if (simple) {
+                addView(linkRow("Маршрутизация", routingSummary(), { routingSub = it }) {
+                    chooseRoutingMode()
+                })
+            } else {
+                addView(switchRow("Российские сайты напрямую",
+                    "Банки, Госуслуги, маркетплейсы, Яндекс и VK — мимо VPN: работают как без него, VPN можно не выключать",
+                    AppSettings.ruDirect) {
+                    AppSettings.ruDirect = it; vpnChanged = true
+                })
+            }
             addView(divider())
             addView(switchRow("Блокировать рекламу и трекеры", "Рекламные и следящие домены не загружаются", AppSettings.adBlock) {
                 AppSettings.adBlock = it; vpnChanged = true
