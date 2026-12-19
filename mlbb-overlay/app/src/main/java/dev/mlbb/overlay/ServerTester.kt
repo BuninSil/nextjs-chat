@@ -167,10 +167,15 @@ object ServerTester {
         val p = BoxVpnService.ports ?: return null
         val current = AppSettings.selectedTag
         val nodeOf = Subscription.usable(ctx).associateBy { it.tag }
+        // В обычном режиме не выбираем российский выход: он не решает задачу разблокировки.
+        val eligible = nodeOf.filter { (_, node) ->
+            !isSeparator(node) && !Subscription.isReserve(node) &&
+                (AppSettings.gameMode || !exitsRussia(node))
+        }.keys
         // Исторический порядок Autopilot не должен скрывать новый быстрый узел.
-        val measured = ranked.filter { results[it] != null }
+        val measured = ranked.filter { it in eligible && results[it] != null }
             .sortedBy { results[it]?.score ?: Int.MAX_VALUE }
-        val cand = (listOf(current).filter { results[it] != null } +
+        val cand = (listOf(current).filter { it in eligible && results[it] != null } +
             measured.filter { it != current }).distinct().take(candidates.coerceAtLeast(1))
         // Свежая реальная задержка текущего и кандидатов — разом
         val delay = ConcurrentHashMap<String, Int>()
