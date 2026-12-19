@@ -230,7 +230,7 @@ object Subscription {
     }
 
     fun featureAllowed(ctx: Context, feature: String): Boolean =
-        activeProviderProfile(ctx)?.allowedFeatures?.let { feature.lowercase() in it } ?: true
+        activeProviderProfile(ctx)?.allowedFeatures?.let { "all" in it || feature.lowercase() in it } ?: true
 
     private fun isPrimary(url: String) = url.trim() == AppSettings.subUrl.trim()
 
