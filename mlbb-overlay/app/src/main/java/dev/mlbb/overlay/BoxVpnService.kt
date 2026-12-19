@@ -238,8 +238,20 @@ class BoxVpnService : VpnService(), PlatformInterface {
             var failed = 0
             var failedTag = ""
             var retryAfter = 0L
+            var observedNetworkChange = networkChangedAt
             while (isRunning) {
-                try { Thread.sleep(25_000) } catch (_: InterruptedException) { break }
+                try {
+                    synchronized(healthSignal) {
+                        if (networkChangedAt == observedNetworkChange) healthSignal.wait(25_000L)
+                    }
+                } catch (_: InterruptedException) { break }
+                if (!isRunning) break
+                val networkChanged = networkChangedAt != observedNetworkChange
+                if (networkChanged) {
+                    observedNetworkChange = networkChangedAt
+                    // Даём Android и оператору несколько секунд завершить DHCP/DNS-переход.
+                    try { Thread.sleep(3500) } catch (_: InterruptedException) { break }
+                }
                 if (!isRunning || System.currentTimeMillis() - upAt < 30_000L || switching) continue
                 val tag = AppSettings.selectedTag
                 if (tag.isBlank()) continue
@@ -304,7 +316,17 @@ class BoxVpnService : VpnService(), PlatformInterface {
     @Volatile private var ticker: Thread? = null
     @Volatile private var trafficReader: Thread? = null
     @Volatile private var healthMonitor: Thread? = null
+    private val healthSignal = Object()
+    @Volatile private var networkChangedAt = 0L
     @Volatile private var tickerGeneration = 0
+
+    /** Будит проверку здоровья сразу после смены сети, не ожидая полного интервала сторожа. */
+    private fun signalNetworkChange() {
+        synchronized(healthSignal) {
+            networkChangedAt = System.currentTimeMillis()
+            healthSignal.notifyAll()
+        }
+    }
 
     private fun fmtBytes(b: Double) = when {
         b >= 1_073_741_824 -> String.format(java.util.Locale.US, "%.2f ГБ", b / 1_073_741_824)
@@ -694,6 +716,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             // может сбросить соединения, а мобильная сеть дёргает свойства постоянно.
             private var lastKey: String? = null
             private var lastAddrs: String? = null
+            private var lastDns: String? = null
             private var current: Network? = null
             private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -704,6 +727,8 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 if (name == null) {
                     if (lastKey != "") {
                         lastKey = ""
+                        lastDns = null
+                        signalNetworkChange()
                         AppLog.net("сеть пропала")
                         listener.updateDefaultInterface("", -1, false, false)
                     }
@@ -716,8 +741,26 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 val addrs = lp.linkAddresses.joinToString(",") { it.address.hostAddress ?: "" }
                 val addrsChanged = lastAddrs != null && addrs != lastAddrs
                 lastAddrs = addrs
+                val dns = lp.dnsServers.joinToString(",") { it.hostAddress ?: "" }
+                val dnsChanged = lastDns != null && dns != lastDns
+                lastDns = dns
                 if (key == lastKey) {
-                    if (addrsChanged) try { Connector.onNetworkChanged(this@BoxVpnService, "сменился адрес в сети") } catch (_: Exception) {}
+                    if (dnsChanged) {
+                        val caps = cm.getNetworkCapabilities(network)
+                        val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+                        // Тот же интерфейс, но новые DNS: сообщаем ядру об обновлении интерфейса,
+                        // чтобы оно не продолжало использовать устаревшие сетевые параметры.
+                        try { listener.updateDefaultInterface(name, idx, expensive, false) } catch (_: Exception) {}
+                    }
+                    if (addrsChanged || dnsChanged) {
+                        signalNetworkChange()
+                        try {
+                            Connector.onNetworkChanged(
+                                this@BoxVpnService,
+                                if (dnsChanged) "изменились DNS-серверы" else "сменился адрес в сети"
+                            )
+                        } catch (_: Exception) {}
+                    }
                     return
                 }
                 val first = lastKey == null
@@ -728,7 +771,10 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 AppLog.net("сеть сменилась: $name (${ServerTester.netKey(this@BoxVpnService)}${if (expensive) ", платная" else ""})")
                 // Автоподключение: на Wi-Fi выключить VPN, если он включался сам
                 try { AutoConnect.onNetworkChanged(this@BoxVpnService) } catch (_: Exception) {}
-                if (!first) try { Connector.onNetworkChanged(this@BoxVpnService, "сменилась сеть") } catch (_: Exception) {}
+                if (!first) {
+                    signalNetworkChange()
+                    try { Connector.onNetworkChanged(this@BoxVpnService, "сменилась сеть") } catch (_: Exception) {}
+                }
             }
 
             override fun onAvailable(network: Network) {
