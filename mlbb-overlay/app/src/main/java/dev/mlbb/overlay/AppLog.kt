@@ -1,11 +1,18 @@
 package dev.mlbb.overlay
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Подробный журнал Fast VPN. Хранится между перезапусками, с ограниченной ротацией,
@@ -19,6 +26,9 @@ object AppLog {
 
     @Volatile private var file: File? = null
     private val time = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    private val sessionId = UUID.randomUUID().toString().take(8)
+    private val sequence = AtomicLong(0L)
+    private val sessionStartedElapsed = SystemClock.elapsedRealtime()
 
     /** Вызывается при старте приложения. */
     fun init(ctx: Context) {
@@ -26,8 +36,8 @@ object AppLog {
         file = f
         trim(f)
         HistoryStore.init(ctx)
-        add("APP", "запуск · версия ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · " +
-            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        add("APP", "начало сессии · id=$sessionId · версия ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · ABI ${Build.SUPPORTED_ABIS.joinToString(",")}")
+        add("SYS", runtimeSnapshot(ctx))
     }
 
     @Synchronized
@@ -37,16 +47,41 @@ object AppLog {
             // Каждая строка получает собственную метку времени и категорию, включая stack trace.
             msg.lineSequence().forEach { part ->
                 val now = System.currentTimeMillis()
-                val line = "${time.format(Date(now))} [$cat] $part"
+                val seq = sequence.incrementAndGet()
+                val elapsed = (SystemClock.elapsedRealtime() - sessionStartedElapsed).coerceAtLeast(0L)
+                val event = "[$sessionId#$seq +${elapsed}ms] $part"
+                val line = "${time.format(Date(now))} [$cat] $event"
                 Log.i("FastVPN", line)
                 // Сначала SQLite: если текстовый лог недоступен, хронология всё равно сохранится.
-                HistoryStore.record(now, cat, part)
+                HistoryStore.record(now, cat, event)
                 f.appendText(line + "\n")
             }
             if (f.length() > MAX_BYTES) trim(f)
         } catch (e: Exception) {
             Log.e("FastVPN", "Не удалось записать журнал", e)
         }
+    }
+
+    /** Снимок условий запуска без IP-адресов и пользовательских секретов. */
+    private fun runtimeSnapshot(ctx: Context): String {
+        val network = try {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val active = cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            val transport = when {
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "vpn"
+                else -> "none/other"
+            }
+            "network=$transport validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} metered=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false}"
+        } catch (_: Exception) { "network=unknown" }
+        val power = try {
+            val pm = ctx.getSystemService(PowerManager::class.java)
+            "interactive=${pm.isInteractive} doze=${if (Build.VERSION.SDK_INT >= 23) pm.isDeviceIdleMode else false} power_save=${pm.isPowerSaveMode} battery_optimization_ignored=${if (Build.VERSION.SDK_INT >= 23) pm.isIgnoringBatteryOptimizations(ctx.packageName) else true}"
+        } catch (_: Exception) { "power=unknown" }
+        return "runtime · sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE} manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} · $network · $power"
     }
 
     fun ui(msg: String) = add("UI", msg)
