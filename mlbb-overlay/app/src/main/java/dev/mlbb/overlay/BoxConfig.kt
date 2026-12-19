@@ -261,6 +261,17 @@ object BoxConfig {
             .put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
             // cloudflared/WARP (служебный канал на 7844) через WS-сервер рвётся каждые ~1.5 с — направляем напрямую
             .put(JSONObject().put("port", 7844).put("outbound", "direct"))
+        val ruleSets = JSONArray()
+        fun ruleSet(tag: String, file: String) {
+            ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
+                .put("path", "$rulesPath/$file"))
+        }
+        // Обновляемые наборы загружаются ядром напрямую, а локальные наборы из APK остаются
+        // резервом на случай недоступности GitHub/внешнего источника.
+        fun remoteRuleSet(tag: String, url: String) {
+            ruleSets.put(JSONObject().put("type", "remote").put("tag", tag).put("format", "binary")
+                .put("url", url).put("download_detour", "direct").put("update_interval", "24h"))
+        }
         if (abroadTag != null && ruleRouting) {
             // Telegram — по своему маршруту «tg». Его адреса в IPv6 — напрямую, но только если v6 реально
             // есть у сети (иначе был бы тот же «network unreachable»); без v6 они и не возникнут.
@@ -281,17 +292,6 @@ object BoxConfig {
         // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
         // сервер, а на время проверки — проверяемый
         rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
-        val ruleSets = JSONArray()
-        fun ruleSet(tag: String, file: String) {
-            ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
-                .put("path", "$rulesPath/$file"))
-        }
-        // Обновляемые наборы загружаются ядром напрямую, а локальные наборы из APK остаются
-        // резервом на случай недоступности GitHub/внешнего источника.
-        fun remoteRuleSet(tag: String, url: String) {
-            ruleSets.put(JSONObject().put("type", "remote").put("tag", tag).put("format", "binary")
-                .put("url", url).put("download_detour", "direct").put("update_interval", "24h"))
-        }
         if (adBlock) {
             // Статический набор из APK — fallback; свежий список обновляется ядром раз в сутки.
             val adsTags = JSONArray()
