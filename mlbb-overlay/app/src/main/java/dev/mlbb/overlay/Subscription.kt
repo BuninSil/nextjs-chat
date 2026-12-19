@@ -32,6 +32,72 @@ object Subscription {
 
     data class Info(val upload: Long, val download: Long, val total: Long, val expireSec: Long)
 
+    /** Необязательные метаданные провайдера из HTTP-заголовков подписки. */
+    data class ProviderProfile(
+        val title: String,
+        val website: String?,
+        val supportUrl: String?,
+        val logoUrl: String?,
+        val updateIntervalHours: Int,
+        val forcedRouteMode: Int?,
+        val recommendedRouteMode: Int?,
+        val allowedRouteModes: Set<Int>?,
+        val allowedFeatures: Set<String>?,
+    ) {
+        fun toJson() = JSONObject()
+            .put("title", title).put("website", website).put("supportUrl", supportUrl).put("logoUrl", logoUrl)
+            .put("updateIntervalHours", updateIntervalHours)
+            .put("forcedRouteMode", forcedRouteMode ?: JSONObject.NULL)
+            .put("recommendedRouteMode", recommendedRouteMode ?: JSONObject.NULL)
+            .put("allowedRouteModes", allowedRouteModes?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
+            .put("allowedFeatures", allowedFeatures?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
+
+        companion object {
+            private fun route(value: String?): Int? = when (value?.trim()?.lowercase()) {
+                "rule" -> AppSettings.ROUTE_RULE
+                "global" -> AppSettings.ROUTE_GLOBAL
+                "direct" -> AppSettings.ROUTE_DIRECT
+                else -> null
+            }
+            private fun url(value: String?) = value?.trim()?.takeIf {
+                it.startsWith("https://", true) || it.startsWith("http://", true)
+            }?.take(512)
+            private fun words(value: String?): Set<String>? = value?.takeIf { it.isNotBlank() }
+                ?.split(",", ";", " ")?.map { it.trim().lowercase() }
+                ?.filter { it.matches(Regex("[a-z0-9-]{1,32}")) }?.toSet()
+
+            fun fromHeaders(url: String, header: (String) -> String?): ProviderProfile {
+                val allowedRaw = header("x-fastvpn-allowed-routes")
+                val featuresRaw = header("x-fastvpn-features")
+                return ProviderProfile(
+                    title = (header("profile-title") ?: header("x-fastvpn-provider-name"))
+                        ?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: AppLog.host(url),
+                    website = url(header("profile-web-page-url")),
+                    supportUrl = url(header("x-fastvpn-support-url")),
+                    logoUrl = url(header("x-fastvpn-logo")),
+                    updateIntervalHours = (header("profile-update-interval")?.toIntOrNull() ?: 20).coerceIn(1, 168),
+                    forcedRouteMode = route(header("x-fastvpn-route-mode")),
+                    recommendedRouteMode = route(header("x-fastvpn-recommended-route")),
+                    allowedRouteModes = allowedRaw?.takeIf { it.isNotBlank() }?.split(",", ";")
+                        ?.mapNotNull { route(it) }?.toSet(),
+                    allowedFeatures = words(featuresRaw),
+                )
+            }
+
+            fun fromJson(o: JSONObject) = ProviderProfile(
+                title = o.optString("title").ifBlank { "Провайдер" },
+                website = o.optString("website").takeIf { it.startsWith("http") },
+                supportUrl = o.optString("supportUrl").takeIf { it.startsWith("http") },
+                logoUrl = o.optString("logoUrl").takeIf { it.startsWith("http") },
+                updateIntervalHours = o.optInt("updateIntervalHours", 20).coerceIn(1, 168),
+                forcedRouteMode = o.optInt("forcedRouteMode", -1).takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT },
+                recommendedRouteMode = o.optInt("recommendedRouteMode", -1).takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT },
+                allowedRouteModes = o.optJSONArray("allowedRouteModes")?.let { a -> (0 until a.length()).map { a.getInt(it) }.filter { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT }.toSet() },
+                allowedFeatures = o.optJSONArray("allowedFeatures")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() },
+            )
+        }
+    }
+
     @Volatile
     var nodes: List<Node> = emptyList()
         private set
@@ -131,6 +197,40 @@ object Subscription {
 
     fun extraFile(ctx: Context, url: String) = File(ctx.filesDir, "subscription-${key(url)}.txt")
     private fun extraInfoFile(ctx: Context, url: String) = File(ctx.filesDir, "subscription-${key(url)}-info.txt")
+    private fun providerFile(ctx: Context, url: String) = File(ctx.filesDir, "subscription-${key(url)}-provider.json")
+
+    fun providerProfile(ctx: Context, url: String): ProviderProfile? = try {
+        providerFile(ctx, url).takeIf { it.exists() }?.readText()?.let { ProviderProfile.fromJson(JSONObject(it)) }
+    } catch (_: Exception) { null }
+
+    fun saveProviderProfile(ctx: Context, url: String, json: String) {
+        try { providerFile(ctx, url).writeText(ProviderProfile.fromJson(JSONObject(json)).toJson().toString()) }
+        catch (e: Exception) { AppLog.err("не удалось восстановить профиль провайдера", e) }
+    }
+
+    fun activeProviderProfile(ctx: Context): ProviderProfile? {
+        val url = nodes.firstOrNull { it.tag == AppSettings.selectedTag }?.let { urlOf(it) }
+            ?.takeIf { it.startsWith("http") } ?: AppSettings.subUrl
+        return url.takeIf { it.startsWith("http") }?.let { providerProfile(ctx, it) }
+    }
+
+    fun effectiveRoutingMode(ctx: Context, requested: Int): Int {
+        val profile = activeProviderProfile(ctx) ?: return requested
+        profile.forcedRouteMode?.let { return it }
+        val allowed = profile.allowedRouteModes ?: return requested
+        if (requested in allowed) return requested
+        return profile.recommendedRouteMode?.takeIf { it in allowed }
+            ?: allowed.minOrNull() ?: AppSettings.ROUTE_RULE
+    }
+
+    fun routeModeAllowed(ctx: Context, mode: Int): Boolean {
+        val profile = activeProviderProfile(ctx) ?: return true
+        if (profile.forcedRouteMode != null) return profile.forcedRouteMode == mode
+        return profile.allowedRouteModes?.let { mode in it } ?: true
+    }
+
+    fun featureAllowed(ctx: Context, feature: String): Boolean =
+        activeProviderProfile(ctx)?.allowedFeatures?.let { feature.lowercase() in it } ?: true
 
     private fun isPrimary(url: String) = url.trim() == AppSettings.subUrl.trim()
 
@@ -394,11 +494,17 @@ object Subscription {
         AppSettings.load(ctx)
         val urls = (listOf(AppSettings.subUrl) + extras(ctx)).filter { it.startsWith("http") }
         if (urls.isEmpty()) return
-        val at = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getLong("subAt", 0)
-        if (System.currentTimeMillis() - at < 20 * 60 * 60 * 1000L) return
-        AppLog.sub("фоновое ежедневное обновление подписок: ${urls.size}")
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val due = urls.filter { url ->
+            val intervalHours = providerProfile(ctx, url)?.updateIntervalHours ?: 20
+            val last = prefs.getLong("subAt:${key(url)}", prefs.getLong("subAt", 0))
+            now - last >= intervalHours * 60L * 60L * 1000L
+        }
+        if (due.isEmpty()) return
+        AppLog.sub("фоновое обновление подписок: ${due.size} из ${urls.size} по интервалам провайдеров")
         if (nodes.isEmpty()) load(ctx)
-        for (url in urls) {
+        for (url in due) {
             try {
                 update(ctx, url)
             } catch (_: GeoBlocked) {
@@ -583,6 +689,11 @@ object Subscription {
                 prefs.edit().putString("ua:${key(url)}", ua).apply() // этот клиент сработал — в следующий раз первым
                 val primary = isPrimary(url)
                 (if (primary) file(ctx) else extraFile(ctx, url)).writeText(body)
+                val provider = ProviderProfile.fromHeaders(url) { name -> c.getHeaderField(name) }
+                providerFile(ctx, url).writeText(provider.toJson().toString())
+                prefs.edit().putLong("subAt:${key(url)}", System.currentTimeMillis()).apply()
+                AppLog.sub("профиль провайдера: ${provider.title} · обновление раз в ${provider.updateIntervalHours} ч" +
+                    (provider.forcedRouteMode?.let { " · режим принудительно ${listOf("Rule", "Global", "Direct")[it]}" } ?: ""))
                 c.getHeaderField("subscription-userinfo")?.let {
                     (if (primary) infoFile(ctx) else extraInfoFile(ctx, url)).writeText(it)
                     if (primary) info = parseUserInfo(it)
