@@ -31,6 +31,8 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import io.nekohasekai.libbox.NetworkInterface as BoxInterface
 import java.net.NetworkInterface as JavaInterface
 
@@ -101,6 +103,15 @@ class BoxVpnService : VpnService(), PlatformInterface {
 
     private val startLock = Any()
     @Volatile private var stopRequested = false
+    /**
+     * Все операции жизненного цикла ядра выполняются последовательно. Это не даёт STOP,
+     * RESTART и START одновременно закрывать/создавать TUN и экземпляры sing-box/Xray.
+     * Сам STOP помечает запуск отменённым сразу, не ожидая очереди.
+     */
+    private val lifecycleExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "FastVpnLifecycle").apply { isDaemon = true }
+    }
+    private val runGeneration = AtomicLong(0L)
     private class StartCancelledException : Exception("запуск VPN отменён пользователем")
 
     private var box: BoxService? = null
@@ -122,23 +133,29 @@ class BoxVpnService : VpnService(), PlatformInterface {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             val manual = intent.getBooleanExtra("manual", true)
-            synchronized(startLock) { stopRequested = true }
+            synchronized(startLock) {
+                stopRequested = true
+                runGeneration.incrementAndGet()
+            }
             AppLog.vpn("стоп: " + if (manual) "выключил пользователь" else "выключено автоматически")
-            Thread {
+            lifecycleExecutor.execute {
                 stopBox()
                 if (manual) AutoConnect.onManualStop(applicationContext) else AutoConnect.arm(applicationContext)
                 stopSelf()
-            }.start()
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RESTART) {
             val reason = intent.getStringExtra("reason") ?: "перезапуск"
-            Thread {
-                // Идёт запуск — дождёмся, потом перезапустим с актуальным списком
-                var waited = 0
-                while (isStarting && waited < 30_000) { Thread.sleep(200); waited += 200 }
-                if (isRunning) restartCore(reason)
-            }.start()
+            // Очередь дождётся завершения текущего запуска. Если пользователь успел нажать STOP,
+            // флаг отмены не позволит устаревшему RESTART поднять VPN обратно.
+            lifecycleExecutor.execute {
+                val token = synchronized(startLock) {
+                    if (stopRequested || !isRunning) null
+                    else runGeneration.incrementAndGet().also { isStarting = true }
+                }
+                if (token != null) restartCore(reason, token)
+            }
             return START_STICKY
         }
         if (intent?.action == ACTION_NEXT) {
@@ -149,10 +166,17 @@ class BoxVpnService : VpnService(), PlatformInterface {
         if (intent?.action == ACTION_AUTO) AutoConnect.onNotificationStart(applicationContext)
         startForegroundCompat()
         if (intent == null) AppLog.vpn("сервис перезапущен системой (постоянный VPN или после выгрузки)")
-        if (!isRunning && !isStarting) {
+        val startToken = synchronized(startLock) {
+            if (isRunning || isStarting) null
+            else {
+                stopRequested = false
+                isStarting = true
+                runGeneration.incrementAndGet()
+            }
+        }
+        if (startToken != null) {
             AppLog.vpn("старт VPN-ядра")
-            synchronized(startLock) { stopRequested = false; isStarting = true }
-            Thread { startBox() }.start()
+            lifecycleExecutor.execute { startBox(startToken) }
         }
         return START_STICKY
     }
@@ -362,13 +386,13 @@ class BoxVpnService : VpnService(), PlatformInterface {
         it.localPort
     }
 
-    private fun ensureStartAllowed() {
-        if (stopRequested) throw StartCancelledException()
+    private fun ensureStartAllowed(token: Long) {
+        if (stopRequested || token != runGeneration.get()) throw StartCancelledException()
     }
 
-    private fun startBox() {
+    private fun startBox(token: Long) {
         try {
-            ensureStartAllowed()
+            ensureStartAllowed(token)
             lastError = null
             VpnLog.clear()
             AppSettings.load(this)
@@ -389,7 +413,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             // Обход: сразу способ, найденный лабораторией для этой сети
             XrayCore.presetBypassParams(Autopilot.bypassBest(this)?.params())
             XrayCore.start(this, nodes.filter { it.tag in xrayPorts }.associate { it.tag to (it.xrayLink!! to xrayPorts.getValue(it.tag)) }, bypassPort)
-            ensureStartAllowed()
+            ensureStartAllowed(token)
 
             if (!setupDone) {
                 val work = File(filesDir, "box").apply { mkdirs() }
@@ -446,7 +470,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 "РФ напрямую ${AppSettings.ruDirect}, реклама ${AppSettings.adBlock}, приложения режим ${AppSettings.appsMode} (${AppSettings.appsList.size}), " +
                 "стек ${if (AppSettings.compatStack) "gvisor (совместимость)" else "mixed"}")
             var first: BoxService? = null
-            ensureStartAllowed()
+            ensureStartAllowed(token)
             val service = try {
                 Libbox.newService(config(cacheFile.path), this).also { first = it; it.start() }
             } catch (e: Exception) {
@@ -456,7 +480,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 try { tunPfd?.close() } catch (_: Exception) {}
                 tunPfd = null
                 cacheFile.delete()
-                ensureStartAllowed()
+                ensureStartAllowed(token)
                 Libbox.newService(config(""), this).also { it.start() }
             }
             synchronized(startLock) {
@@ -501,7 +525,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 stopSelf()
             }
         } finally {
-            isStarting = false
+            synchronized(startLock) { isStarting = false }
         }
     }
 
@@ -509,11 +533,16 @@ class BoxVpnService : VpnService(), PlatformInterface {
      * Перезапуск ядра без выключения VPN-сервиса: уведомление и сервис остаются, ядро сразу
      * поднимается заново. Окно без туннеля — доли секунды, а не «выключить, ждать, включить».
      */
-    private fun restartCore(reason: String) {
+    private fun restartCore(reason: String, token: Long) {
         AppLog.vpn("перезапуск ядра без выключения VPN: $reason")
-        isStarting = true
         stopBox(keepForeground = true)
-        startBox()
+        try {
+            ensureStartAllowed(token)
+            startBox(token)
+        } catch (_: StartCancelledException) {
+            AppLog.vpn("перезапуск отменён более новой командой")
+            synchronized(startLock) { isStarting = false }
+        }
     }
 
     private fun stopBox(keepForeground: Boolean = false) {
@@ -557,18 +586,25 @@ class BoxVpnService : VpnService(), PlatformInterface {
     }
 
     override fun onRevoke() {
-        synchronized(startLock) { stopRequested = true }
+        synchronized(startLock) {
+            stopRequested = true
+            runGeneration.incrementAndGet()
+        }
         AppLog.vpn("Android отозвал VPN (включили другое VPN-приложение или выключили в настройках)")
         // Отзыв разрешения может произойти и посреди запуска, до isRunning = true.
         if (isRunning || isStarting) lastError = "VPN отключился: его забрало другое VPN-приложение. Если оно включается само — " +
             "выключи у него автоподключение и «Постоянный VPN» (Настройки → Сеть и интернет → VPN)."
-        Thread { stopBox(); stopSelf() }.apply { isDaemon = true; start() }
+        lifecycleExecutor.execute { stopBox(); stopSelf() }
     }
 
     override fun onDestroy() {
-        synchronized(startLock) { stopRequested = true }
-        // Убираем и частично поднятый Xray/TUN, даже если isRunning ещё не успел стать true.
-        stopBox()
+        synchronized(startLock) {
+            stopRequested = true
+            runGeneration.incrementAndGet()
+        }
+        // Очередь гарантирует, что частично поднятые Xray/TUN закроются после завершения START.
+        lifecycleExecutor.execute { stopBox() }
+        lifecycleExecutor.shutdown()
         super.onDestroy()
     }
 
