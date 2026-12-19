@@ -173,6 +173,7 @@ object XrayCore {
             .redirectErrorStream(true)
             .start()
         process = p
+        AppLog.add("XRAY", "процесс Xray запущен · XHTTP-узлов ${nodes.size} · обход ${bypassPort != null}")
         Thread({
             try {
                 p.inputStream.bufferedReader().forEachLine {
@@ -180,7 +181,10 @@ object XrayCore {
                     // Штатный шум не пишем в журнал отчёта: нормальное закрытие WS и fake-IP «не подключён»
                     if (!it.contains("ws closed: 1000") && !it.contains("ws closed: 1001") &&
                         !(it.contains("endpoint not connected") && it.contains("198.18."))
-                    ) VpnLog.add("xray: $it")
+                    ) {
+                        VpnLog.add("xray: $it")
+                        AppLog.add("XRAY", it.take(1800))
+                    }
                 }
             } catch (_: Exception) {
             }
