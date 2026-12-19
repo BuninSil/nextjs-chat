@@ -618,7 +618,10 @@ class BoxVpnService : VpnService(), PlatformInterface {
             val service = try {
                 Libbox.newService(config(cacheFile.path), this).also { first = it; it.start() }
             } catch (e: Exception) {
-                val rolledBack = RuleUpdater.rollbackPending(this)
+                val rolledBack = try { RuleUpdater.rollbackPending(this) } catch (rollbackError: Exception) {
+                    AppLog.err("ошибка отката локальных наборов правил", rollbackError)
+                    false
+                }
                 AppLog.err(if (rolledBack) "ядро не запустилось с новыми правилами — откатываю rule-set и повторяю запуск"
                     else "ядро не запустилось с кэшем — пробую без него", e)
                 try { first?.close() } catch (_: Exception) {}
@@ -658,10 +661,13 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 isRunning = true
                 upAt = System.currentTimeMillis()
             }
-            RuleUpdater.markCoreStarted(this)
-            AppLog.add("RULE", "активные наборы: ${RuleUpdater.status(this)}")
+            try { RuleUpdater.markCoreStarted(this) }
+            catch (e: Exception) { AppLog.err("не удалось подтвердить локальные наборы после старта ядра", e) }
+            try { AppLog.add("RULE", "активные наборы: ${RuleUpdater.status(this)}") }
+            catch (e: Exception) { AppLog.err("не удалось записать статус rule-set", e) }
             AppLog.vpn("VPN работает · полное время запуска ${android.os.SystemClock.elapsedRealtime() - startElapsed} мс · TUN=${tunPfd != null} · порты API/SOCKS назначены")
-            RuleUpdater.updateInBackground(applicationContext)
+            try { RuleUpdater.updateInBackground(applicationContext) }
+            catch (e: Exception) { AppLog.err("не удалось запустить фоновое обновление rule-set", e) }
             // Ядро помнит выбор серверов с прошлого запуска (кэш) — ставим нынешний явно:
             // номера серверов после обновления подписки могли сменить смысл
             Thread {
