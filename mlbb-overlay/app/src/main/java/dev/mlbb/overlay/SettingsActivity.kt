@@ -374,7 +374,14 @@ class SettingsActivity : AppCompatActivity() {
                 tgProxy()
             })
             addView(divider())
-            appsRow = linkRow("Приложения через VPN", appsSummary(), { appsSub = it }) {
+            val perAppAllowed = Subscription.featureAllowed(this@SettingsActivity, "per-app")
+            appsRow = linkRow("Приложения через VPN",
+                if (perAppAllowed) appsSummary() else "Отключено политикой провайдера",
+                { appsSub = it }) {
+                if (!perAppAllowed) {
+                    Toast.makeText(this@SettingsActivity, "Провайдер не разрешает выбор приложений", Toast.LENGTH_LONG).show()
+                    return@linkRow
+                }
                 vpnChanged = true
                 startActivity(android.content.Intent(this@SettingsActivity, AppsActivity::class.java))
             }
