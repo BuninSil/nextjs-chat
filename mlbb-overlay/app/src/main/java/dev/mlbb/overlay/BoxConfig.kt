@@ -142,7 +142,12 @@ object BoxConfig {
         cachePath: String = "",
         /** Есть ли у текущей сети IPv6 — если нет, не поднимаем v6-маршрут (приложения не тратят время на v6) */
         hasV6: Boolean = true,
+        /** Global — всё через выбранный сервер; Rule — правила; Direct — напрямую без прокси. */
+        routingMode: Int = AppSettings.ROUTE_RULE,
     ): String {
+        val routeMode = routingMode.takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT } ?: AppSettings.ROUTE_RULE
+        val ruleRouting = routeMode == AppSettings.ROUTE_RULE
+        val directRouting = routeMode == AppSettings.ROUTE_DIRECT
         val outbounds = JSONArray()
         val tags = JSONArray()
         if (bypassPort != null) {
@@ -237,25 +242,26 @@ object BoxConfig {
         val rules = JSONArray()
             .put(JSONObject().put("action", "sniff").put("timeout", "100ms"))
             .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
-            // Частный DNS Android (DoT, порт 853) — ОТКАЗ, и ВЫШЕ правила «приватные IP → direct»: DoT
-            // стучится на адрес самого туннеля (172.19.0.2:853 — приватный IP), и раньше попадал в direct
-            // и висел 5 с по таймауту. Теперь мгновенный отказ, Android в режиме «автоматически» сразу
-            // откатывается на обычный DNS, который мы перехватываем в туннеле.
-            .put(JSONObject().put("port", 853).put("action", "reject"))
+            // Частный DNS Android (DoT) в режимах Global/Rule отбиваем, чтобы Android откатился
+            // на DNS туннеля. В Direct сохраняем системный DoT без вмешательства.
+            .apply {
+                if (!directRouting) put(JSONObject().put("port", 853).put("action", "reject"))
+            }
             .put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
             // cloudflared/WARP (служебный канал на 7844) через WS-сервер рвётся каждые ~1.5 с — направляем напрямую
             .put(JSONObject().put("port", 7844).put("outbound", "direct"))
-        if (abroadTag != null) {
+        if (abroadTag != null && ruleRouting) {
             // Telegram — по своему маршруту «tg». Его адреса в IPv6 — напрямую, но только если v6 реально
             // есть у сети (иначе был бы тот же «network unreachable»); без v6 они и не возникнут.
             if (hasV6) rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS6).put("outbound", "direct"))
             rules.put(JSONObject().put("domain_suffix", TG_DOMAINS).put("outbound", "tg"))
             rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS).put("outbound", "tg"))
         }
-        rules
-            // IPv6 не проксируем (у многих серверов его нет): отказ — и приложение сразу идёт по IPv4
-            .put(JSONObject().put("ip_version", 6).put("action", "reject"))
-        if (selected == XrayCore.BYPASS) {
+        if (!directRouting) {
+            // В режимах с прокси IPv6 не проксируем (у многих серверов его нет): приложение идёт по IPv4.
+            rules.put(JSONObject().put("ip_version", 6).put("action", "reject"))
+        }
+        if (selected == XrayCore.BYPASS && !directRouting) {
             // В обходе без сервера QUIC (UDP 443) не пробить — отклоняем, приложения сразу идут по TCP
             rules.put(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
         }
@@ -272,7 +278,7 @@ object BoxConfig {
             ruleSet("ads", "geosite-category-ads-all.srs")
             rules.put(JSONObject().put("rule_set", JSONArray().put("ads")).put("action", "reject"))
         }
-        if (lowTag != null) {
+        if (lowTag != null && ruleRouting) {
             // QUIC (UDP 443) через сервер: у VLESS/Trojan UDP идёт хуже TCP — видео грузится
             // медленнее и рвётся. Отклоняем — браузер и YouTube сразу переходят на TCP.
             // Российские сайты напрямую не трогаем: им QUIC не мешает.
@@ -291,19 +297,19 @@ object BoxConfig {
                     .put(JSONObject().put("port", JSONArray().put(53).put(123).put(443)).put("invert", true)))
                 .put("outbound", "lowping"))
         }
-        if (bypassMode && abroadTag != null) {
+        if (bypassMode && abroadTag != null && ruleRouting) {
             // Гибрид: YouTube — через обход (бесплатно, без трафика подписки), остальное
             // заблокированное — через сервер ниже
             rules.put(JSONObject().put("package_name", BYPASS_PACKAGES).put("outbound", "proxy"))
             rules.put(JSONObject().put("domain_suffix", BYPASS_DOMAINS).put("outbound", "proxy"))
         }
-        if (abroadTag != null) {
+        if (abroadTag != null && ruleRouting) {
             // YouTube, Meta, X и другие заблокированные сервисы — через зарубежный выход
             // (Telegram разведён выше по маршруту «tg»)
             rules.put(JSONObject().put("package_name", BLOCKED_PACKAGES).put("outbound", "abroad"))
             rules.put(JSONObject().put("domain_suffix", BLOCKED_DOMAINS).put("outbound", "abroad"))
         }
-        if (abroadTag != null && !ruDirect) {
+        if (abroadTag != null && ruleRouting && !ruDirect) {
             // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный)
             rules.put(JSONObject().put("domain_suffix", RU_SUFFIXES).put("outbound", "proxy"))
             if (rulesPath.isNotEmpty()) {
@@ -311,7 +317,7 @@ object BoxConfig {
                 rules.put(JSONObject().put("rule_set", JSONArray().put("ru")).put("outbound", "proxy"))
             }
         }
-        if (ruDirect) {
+        if (ruleRouting && ruDirect) {
             // Российские сайты напрямую: банки и Госуслуги не пускают с зарубежных адресов, а
             // маркетплейсы и видео быстрее без лишнего круга. Только по доменам — российские IP
             // (в том числе серверы игр) не трогаем, они идут как раньше.
@@ -336,7 +342,7 @@ object BoxConfig {
         // Адреса самих VPN-серверов резолвим через DNS сети (local).
         val dns = JSONObject()
             .put("servers", JSONArray()
-                .put(JSONObject().put("tag", "remote").put("address", "https://1.1.1.1/dns-query").put("detour", "proxy"))
+                .put(JSONObject().put("tag", "remote").put("address", "https://1.1.1.1/dns-query").put("detour", if (directRouting) "direct" else "proxy"))
                 .put(JSONObject().put("tag", "local").put("address", "local").put("detour", "direct"))
                 .put(JSONObject().put("tag", "fakeip").put("address", "fakeip")))
             .put("rules", JSONArray()
@@ -359,9 +365,14 @@ object BoxConfig {
             .put("route", JSONObject()
                 .put("rules", rules)
                 .put("rule_set", ruleSets)
-                // Обычный режим: всё, кроме российского, — через зарубежный выход (abroad = выбранный, если он зарубежный)
-                // Обход: всё прочее — через обход (это напрямую); иначе — через зарубежный выход
-                .put("final", if (abroadTag != null && !bypassMode) "abroad" else "proxy")
+                // Global: весь интернет через выбранный сервер. Rule: разделение по доменам/группам.
+                // Direct: весь пользовательский трафик напрямую, без прокси.
+                .put("final", when {
+                    directRouting -> "direct"
+                    routeMode == AppSettings.ROUTE_GLOBAL -> "proxy"
+                    abroadTag != null && !bypassMode -> "abroad"
+                    else -> "proxy"
+                })
                 .put("auto_detect_interface", true)
                 // Определение приложения по каждому соединению — только для игровых функций
                 .put("find_process", gameMode))
