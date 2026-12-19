@@ -167,15 +167,21 @@ object ServerTester {
         val p = BoxVpnService.ports ?: return null
         val current = AppSettings.selectedTag
         val nodeOf = Subscription.usable(ctx).associateBy { it.tag }
-        val cand = (listOf(current).filter { ranked.contains(it) } + ranked.filter { it != current }).take(candidates)
+        // Исторический порядок Autopilot не должен скрывать новый быстрый узел.
+        val measured = ranked.filter { results[it] != null }
+            .sortedBy { results[it]?.score ?: Int.MAX_VALUE }
+        val cand = (listOf(current).filter { results[it] != null } +
+            measured.filter { it != current }).distinct().take(candidates.coerceAtLeast(1))
         // Свежая реальная задержка текущего и кандидатов — разом
         val delay = ConcurrentHashMap<String, Int>()
         val pool = Executors.newFixedThreadPool(cand.size.coerceIn(1, 8))
         val n = AtomicInteger()
         for (tag in cand) pool.execute {
-            val d = realDelay(p, tag, samples = 3)
-            if (d != null) { delay[tag] = d.first; results.put(tag, Result(d.first, d.second, d.first + d.second / 2 + d.third * 400)) }
-            else { results.put(tag, null); nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) } }
+            // HTTP-проверка через конкретный outbound подтверждает прохождение трафика.
+            // Не подменяем ею прямой TCP RTT, который показываем пользователю как пинг сервера.
+            val routeOk = realDelay(p, tag, samples = 2) != null
+            if (routeOk) delay[tag] = results[tag]?.medianMs ?: Int.MAX_VALUE
+            else nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
             progress(n.incrementAndGet(), cand.size)
         }
         pool.shutdown()
@@ -203,22 +209,23 @@ object ServerTester {
             }
         }
         probe(p, current)
-        fun pingF(t: String): Double { val d = delay[t] ?: return 0.5; return 1.0 / (1.0 + maxOf(0, d - 50) / 150.0) }
-        fun stab(t: String): Double = nodeOf[t]?.let { Autopilot.confidence(ctx, it)?.let { c -> 0.5 + 0.5 * c.first } } ?: 0.9
-        fun score(t: String): Double = (speed[t] ?: 0.0) * pingF(t) * stab(t)
-        // Карантин: сервер, падавший 2+ раза за 6 ч, автовыбором не берём (текущий — исключение)
+        fun latencyScore(t: String): Int = results[t]?.score ?: delay[t] ?: Int.MAX_VALUE
+        fun reliability(t: String): Double =
+            nodeOf[t]?.let { Autopilot.confidence(ctx, it)?.first } ?: 0.5
+        // Карантин: сервер, падавший 2+ раза за 6 ч, в автовыборе не берём (текущий — исключение).
         val selectable = alive.filter { it == current || nodeOf[it]?.let { n -> !Autopilot.quarantined(ctx, n) } ?: true }
             .ifEmpty { alive.toList() }
-        // Серверы выше порога 3 Мбит/с — если такие есть; иначе из всех живых (не в карантине)
-        val aboveFloor = selectable.filter { (speed[it] ?: 0.0) >= 3.0 }.ifEmpty { selectable }
-        val best = aboveFloor.maxByOrNull { score(it) } ?: return pickWorking(ctx, ranked)
+        // Скорость — только фильтр явно непригодного канала, а не множитель,
+        // способный перебить большую разницу в задержке и удерживать старый сервер.
+        val aboveFloor = selectable.filter { speed[it]?.let { mb -> mb >= 3.0 } ?: true }.ifEmpty { selectable }
+        val best = aboveFloor.minWithOrNull(
+            compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) }
+        ) ?: return pickWorking(ctx, ranked)
         fun mb(t: String) = speed[t]?.let { String.format(java.util.Locale.US, "%.0f Мбит/с", it) } ?: "—"
-        // Текущий жив и достаточно хорош — остаёмся. На ФОНОВОЙ плановой проверке, если текущий уже
-        // «достаточно быстрый» (≥30 Мбит/с), не дёргаемся ради +37% (68→93): переключаемся только при
-        // реальном превосходстве в 2 раза. При ручном подключении берём лучший по обычному порогу 25%.
-        val enough = !firstWins && current in alive && (speed[current] ?: 0.0) >= 30.0
-        val stayFactor = if (enough) 2.0 else 1.25
-        if (current in alive && score(best) <= score(current) * stayFactor) {
+        // Автопереключение: новый узел должен быть быстрее минимум на 20%.
+        val currentScore = latencyScore(current)
+        val bestScore = latencyScore(best)
+        if (current in alive && bestScore >= (currentScore * 0.8).toInt()) {
             switchCandidate = null; switchCount = 0
             nodeOf[current]?.let { Autopilot.record(ctx, it, ok = true) }
             if (best == current) AppLog.srv("текущий сервер «${AppLog.name(ctx, current)}» — лучший (${delay[current]} мс, ${mb(current)})")
@@ -381,29 +388,24 @@ object ServerTester {
                     progress(done.incrementAndGet(), nodes.size)
                     return@execute
                 }
-                val r: Result? = if (p != null) {
-                    // Честно: задержка через туннель (2 замера на сервер — быстрее при полном переборе)
-                    realDelay(p, n.tag, samples = 2)?.let { (median, jitter, lost) ->
-                        var score = median + jitter / 2 + lost * 400
-                        if (game && isRussian(n)) score -= RU_BONUS
-                        if (game && n.nativeUdp) score -= UDP_BONUS
-                        Result(median, jitter, score, lost * 100 / 2)
-                    }
-                } else {
-                    // VPN не поднят — приблизительно, по TCP до самого сервера
-                    val addr = try {
-                        (net?.getAllByName(n.server) ?: InetAddress.getAllByName(n.server))
-                            .firstOrNull { it is Inet4Address }
-                    } catch (_: Exception) { null }
-                    val samples = if (addr == null) emptyList() else (1..3).mapNotNull { tcpRtt(net, addr, n.port) }
-                    if (samples.isEmpty()) null else {
-                        val best = samples.min()
-                        val jitter = samples.max() - best
-                        var score = best + jitter / 2
-                        if (game && isRussian(n)) score -= RU_BONUS
-                        if (game && n.nativeUdp) score -= UDP_BONUS
-                        Result(best, jitter, score, (3 - samples.size) * 100 / 3)
-                    }
+                // Единая методика при включённом и выключенном VPN: TCP connect к самому
+                // серверу через физическую сеть (Network.bindSocket обходит наш VPN).
+                // Это RTT транспортного узла, а не HTTP-задержка до случайного CDN.
+                val addr = try {
+                    (net?.getAllByName(n.server) ?: InetAddress.getAllByName(n.server))
+                        .firstOrNull { it is Inet4Address }
+                } catch (_: Exception) { null }
+                val samples = if (addr == null) emptyList() else
+                    (1..5).mapNotNull { tcpRtt(net, addr, n.port, 1800) }
+                val r: Result? = if (samples.isEmpty()) null else {
+                    val sorted = samples.sorted()
+                    val median = sorted[sorted.size / 2]
+                    val jitter = sorted.last() - sorted.first()
+                    val lost = 5 - samples.size
+                    var score = median + jitter / 2 + lost * 400
+                    if (game && isRussian(n)) score -= RU_BONUS
+                    if (game && n.nativeUdp) score -= UDP_BONUS
+                    Result(median, jitter, score, lost * 100 / 5)
                 }
                 if (generation == measurementGeneration.get()) results.put(n.tag, r)
                 progress(done.incrementAndGet(), nodes.size)

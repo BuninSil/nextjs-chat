@@ -330,16 +330,17 @@ object Connector {
      */
     private fun quickRefine(ctx: Context) {
         if (!BoxVpnService.isRunning || AppSettings.gameMode || !AppSettings.autoSelect) return
-        // Только один фоновый подбор за раз: два измерения не должны одновременно менять proxy selector.
+        // Только один фоновый подбор за раз: тесты не должны одновременно менять proxy selector.
         if (!rankingInProgress.compareAndSet(false, true)) return
         try {
-            val byTag = Subscription.usable(ctx)
+            val nodes = Subscription.usable(ctx)
                 .filterNot { ServerTester.isSeparator(it) || Subscription.isReserve(it) || ServerTester.exitsRussia(it) }
-                .associateBy { it.tag }
-            if (byTag.isEmpty()) return
-            val order = Autopilot.order(ctx, byTag.keys.toList(), byTag) { ServerTester.results[it]?.medianMs }
-            // Ограниченный подбор по четырём лучшим кандидатам: не гоняем всю подписку по мобильному каналу.
-            ServerTester.pickFastest(ctx, order, candidates = 4, firstWins = true)
+            if (nodes.isEmpty()) return
+            // После подключения/обновления проверяем всю подписку, а не только исторических лидеров.
+            val ranked = ServerTester.measure(ctx) { _, _ -> }
+            if (ranked.isEmpty() || !BoxVpnService.isRunning) return
+            ServerTester.pickFastest(ctx, ranked, candidates = 8, firstWins = true)
+            if (BoxVpnService.isRunning) ServerTester.markRanked(ctx)
         } finally {
             rankingInProgress.set(false)
         }
@@ -347,18 +348,8 @@ object Connector {
 
     /** Сверка скорости без смены рабочего сервера на «первый попавшийся»: меняет, только если другой заметно быстрее. */
     private fun refine(ctx: Context) {
-        // Полный прогон оставлен только игровому сценарию, где нужен выбор российского выхода.
-        if (STABILITY_BUILD || !BoxVpnService.isRunning) return
-        if (!rankingInProgress.compareAndSet(false, true)) return
-        try {
-            busyText = "Меряю пинг до серверов…"
-            val ranked = ServerTester.measure(ctx) { done, total -> busyText = "Меряю пинг: $done из $total" }
-            if (ranked.isEmpty() || !BoxVpnService.isRunning) return
-            ServerTester.pickFastest(ctx, ranked, firstWins = true) { done, total -> busyText = "Проверяю скорость: $done из $total" }
-            if (BoxVpnService.isRunning) ServerTester.markRanked(ctx)
-        } finally {
-            rankingInProgress.set(false)
-        }
+        // STABILITY_BUILD запрещает конкурирующие сканы, но не отключает повторный выбор.
+        quickRefine(ctx)
     }
 
     /** Полный подбор при работающем VPN; прогресс — в busyText. Прерывается, если VPN выключили. */

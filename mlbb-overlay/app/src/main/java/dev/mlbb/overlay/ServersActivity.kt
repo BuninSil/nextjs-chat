@@ -171,10 +171,12 @@ class ServersActivity : AppCompatActivity() {
                 Toast.makeText(this, "Ни один сервер не ответил: нет интернета или оператор режет соединения. " +
                     "Попробуй Wi-Fi или другой сервер", Toast.LENGTH_LONG).show()
             }
-            // При включённом VPN и автовыборе — сразу переключаемся на лучший рабочий.
-            // В игровом режиме — нет: смена сервера посреди матча = скачок пинга и вылет
-            if (AppSettings.autoSelect && BoxVpnService.isRunning && !AppSettings.gameMode) {
-                ServerTester.pickWorking(applicationContext, ranked)
+            // После ручного полного замера выбираем минимальную свежую задержку,
+            // а не первый живой сервер в историческом порядке Autopilot.
+            // В игровом режиме не переключаемся посреди матча.
+            if (AppSettings.autoSelect && BoxVpnService.isRunning && !AppSettings.gameMode && ranked.isNotEmpty()) {
+                ServerTester.pickFastest(applicationContext, ranked, candidates = 8, firstWins = true)
+                ServerTester.markRanked(applicationContext)
             }
             runOnUiThread { header.text = "" }
         }.start()
