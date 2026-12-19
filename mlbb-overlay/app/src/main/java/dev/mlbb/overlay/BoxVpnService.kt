@@ -32,6 +32,8 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import io.nekohasekai.libbox.NetworkInterface as BoxInterface
 import java.net.NetworkInterface as JavaInterface
@@ -241,9 +243,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             var observedNetworkChange = networkChangedAt
             while (isRunning) {
                 try {
-                    synchronized(healthSignal) {
-                        if (networkChangedAt == observedNetworkChange) healthSignal.wait(25_000L)
-                    }
+                    healthWake.tryAcquire(25, TimeUnit.SECONDS)
                 } catch (_: InterruptedException) { break }
                 if (!isRunning) break
                 val networkChanged = networkChangedAt != observedNetworkChange
@@ -316,16 +316,14 @@ class BoxVpnService : VpnService(), PlatformInterface {
     @Volatile private var ticker: Thread? = null
     @Volatile private var trafficReader: Thread? = null
     @Volatile private var healthMonitor: Thread? = null
-    private val healthSignal = Object()
+    private val healthWake = Semaphore(0)
     @Volatile private var networkChangedAt = 0L
     @Volatile private var tickerGeneration = 0
 
     /** Будит проверку здоровья сразу после смены сети, не ожидая полного интервала сторожа. */
     private fun signalNetworkChange() {
-        synchronized(healthSignal) {
-            networkChangedAt = System.currentTimeMillis()
-            healthSignal.notifyAll()
-        }
+        networkChangedAt = System.currentTimeMillis()
+        healthWake.release()
     }
 
     private fun fmtBytes(b: Double) = when {
