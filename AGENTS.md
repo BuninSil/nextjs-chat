@@ -319,6 +319,15 @@ go test ./...            # есть тесты (subscription_test.go)
 
 ## 8. Принятые решения и грабли (что уже пробовали)
 
+### Заголовки профиля провайдера Fast VPN
+Опциональные HTTP-заголовки ответа подписки:
+- `profile-title`, `profile-web-page-url`, `profile-update-interval` (часы, допустимо 6–168).
+- `x-fastvpn-provider-name`, `x-fastvpn-logo`, `x-fastvpn-support-url`.
+- `x-fastvpn-route-mode`: обязательный режим `rule`, `global` или `direct`.
+- `x-fastvpn-recommended-route` и `x-fastvpn-allowed-routes`: рекомендация и список разрешённых режимов.
+- `x-fastvpn-features`: разрешённые функции, например `adblock,free-reserve,bypass,per-app,custom-rules`; значение `all` разрешает всё.
+Если заголовки не переданы, приложение использует стандартные настройки без ограничений. Профиль хранится отдельно для каждой подписки и переносится в Backup.
+
 - **База сторожа без пола.** Пробовали фиксировать базовый пинг минимумом при выборе сервера — она
   застревала (574 мс при реальных 220). Решение: скользящая медиана последних удачных замеров, пол убран.
 - **`internetUp` без fallback по голому IP.** Fallback по IP врал: при name error на `vk.ru` говорил
