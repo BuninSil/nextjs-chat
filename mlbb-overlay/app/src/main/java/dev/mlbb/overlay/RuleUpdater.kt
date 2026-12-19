@@ -103,8 +103,12 @@ object RuleUpdater {
                 temp.writeBytes(bytes)
                 synchronized(fileLock) {
                     if (target.exists()) target.copyTo(backup, overwrite = true)
-                    if (!temp.renameTo(target)) throw IOException("не удалось атомарно заменить файл")
-                    File(dir, "${source.file}.pending").writeText(System.currentTimeMillis().toString())
+                    val pending = File(dir, "${source.file}.pending")
+                    pending.writeText(System.currentTimeMillis().toString())
+                    if (!temp.renameTo(target)) {
+                        pending.delete()
+                        throw IOException("не удалось атомарно заменить файл")
+                    }
                 }
                 val edit = prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis())
                 connection.getHeaderField("ETag")?.let { edit.putString("ruleEtag:${source.file}", it) }
