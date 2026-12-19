@@ -46,6 +46,36 @@ object SubsUi {
         return parts.joinToString(" · ")
     }
 
+    /** Показать метаданные и ограничения, переданные самим VPN-провайдером. */
+    fun providerInfo(a: Activity, url: String) {
+        val profile = Subscription.providerProfile(a, url)
+        if (profile == null) {
+            AlertDialog.Builder(a).setTitle(title(url)).setMessage("Провайдер пока не передаёт дополнительные сведения.")
+                .setPositiveButton("Понятно", null).show().also { styleDialog(a, it) }
+            return
+        }
+        val route = { mode: Int -> listOf("Rule", "Global", "Direct").getOrElse(mode) { "Rule" } }
+        val details = buildString {
+            append("Обновление подписки: раз в ${profile.updateIntervalHours} ч")
+            profile.forcedRouteMode?.let { append("\nРежим: ${route(it)} (обязательный)") }
+                ?: profile.allowedRouteModes?.let { append("\nРазрешённые режимы: ${it.sorted().joinToString(", ") { m -> route(m) }}") }
+            profile.allowedFeatures?.let { append("\nРазрешённые функции: ${it.sorted().joinToString(", ")}") }
+            if (profile.website != null) append("\nСайт: ${profile.website}")
+            if (profile.supportUrl != null) append("\nПоддержка: ${profile.supportUrl}")
+        }
+        val dialog = AlertDialog.Builder(a).setTitle(profile.title).setMessage(details)
+            .setNegativeButton("Закрыть", null)
+        profile.website?.let { urlValue -> dialog.setPositiveButton("Сайт") { _, _ ->
+            try { a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(urlValue))) }
+            catch (e: Exception) { Toast.makeText(a, "Не удалось открыть сайт", Toast.LENGTH_SHORT).show() }
+        } }
+        profile.supportUrl?.let { urlValue -> dialog.setNeutralButton("Поддержка") { _, _ ->
+            try { a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(urlValue))) }
+            catch (e: Exception) { Toast.makeText(a, "Не удалось открыть поддержку", Toast.LENGTH_SHORT).show() }
+        } }
+        dialog.show().also { styleDialog(a, it) }
+    }
+
     /** VPN подхватывает новый список серверов сам (ядро перезапускается) — подсказывать нечего */
     private fun applyHint() = ""
 
