@@ -41,7 +41,8 @@ object SubsUi {
             parts += "обновление раз в ${profile.updateIntervalHours} ч"
             val routeName = { mode: Int -> listOf("Rule", "Global", "Direct").getOrElse(mode) { "Rule" } }
             profile.forcedRouteMode?.let { parts += "режим ${routeName(it)} задан провайдером" }
-                ?: profile.allowedRouteModes?.let { parts += "режимы: ${it.sorted().joinToString("/") { mode -> routeName(mode) }}" }
+                ?: profile.allowedRouteModes?.takeIf { it.isNotEmpty() }?.let { parts += "режимы: ${it.sorted().joinToString("/") { mode -> routeName(mode) }}" }
+            profile.recommendedRouteMode?.let { parts += "рекомендует ${routeName(it)}" }
         }
         return parts.joinToString(" · ")
     }
@@ -58,7 +59,8 @@ object SubsUi {
         val details = buildString {
             append("Обновление подписки: раз в ${profile.updateIntervalHours} ч")
             profile.forcedRouteMode?.let { append("\nРежим: ${route(it)} (обязательный)") }
-                ?: profile.allowedRouteModes?.let { append("\nРазрешённые режимы: ${it.sorted().joinToString(", ") { m -> route(m) }}") }
+                ?: profile.allowedRouteModes?.takeIf { it.isNotEmpty() }?.let { append("\nРазрешённые режимы: ${it.sorted().joinToString(", ") { m -> route(m) }}") }
+            profile.recommendedRouteMode?.let { append("\nРекомендуемый режим: ${route(it)}") }
             profile.allowedFeatures?.let { append("\nРазрешённые функции: ${it.sorted().joinToString(", ")}") }
             if (profile.website != null) append("\nСайт: ${profile.website}")
             if (profile.supportUrl != null) append("\nПоддержка: ${profile.supportUrl}")
