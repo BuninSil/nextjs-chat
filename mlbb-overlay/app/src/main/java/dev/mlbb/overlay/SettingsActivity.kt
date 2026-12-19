@@ -52,6 +52,7 @@ class SettingsActivity : AppCompatActivity() {
     private var appsSub: TextView? = null
     private var routingSub: TextView? = null
     private var dnsSub: TextView? = null
+    private var customRulesSub: TextView? = null
     private var lookSub: TextView? = null
     private var builtTheme = ""
 
@@ -82,6 +83,53 @@ class SettingsActivity : AppCompatActivity() {
                 else -> "Rule · российские сайты напрямую, остальные по правилам"
             }
         }
+    }
+
+    private fun customRulesSummary(): String {
+        if (!Subscription.featureAllowed(this, "custom-rules")) return "Отключено политикой провайдера"
+        val count = AppSettings.customRules.lineSequence().count { it.substringBefore('#').isNotBlank() }
+        return if (count == 0) "Нет пользовательских исключений" else "Правил: $count"
+    }
+
+    private fun editCustomRules() {
+        if (!Subscription.featureAllowed(this, "custom-rules")) {
+            Toast.makeText(this, "Провайдер не разрешает пользовательские правила", Toast.LENGTH_LONG).show()
+            return
+        }
+        val input = EditText(this).apply {
+            setText(AppSettings.customRules)
+            hint = "DIRECT example.com\nPROXY 203.0.113.0/24\nBLOCK ads.example.org"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 8
+            maxLines = 15
+            setSingleLine(false)
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(d(14f), d(12f), d(14f), d(12f))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Исключения маршрутизации")
+            .setMessage("По одной записи на строку. DIRECT — напрямую, PROXY — через VPN, BLOCK — запретить. Поддерживаются домены и IP/CIDR. Строки с # считаются комментариями.")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                AppSettings.customRules = input.text.toString().lineSequence().take(500)
+                    .map { it.take(260) }.joinToString("\n")
+                AppSettings.save(this)
+                vpnChanged = true
+                customRulesSub?.text = customRulesSummary()
+                val count = AppSettings.customRules.lineSequence().count { it.substringBefore('#').isNotBlank() }
+                AppLog.set("пользовательские правила", "сохранено записей: $count")
+            }
+            .setNeutralButton("Очистить") { _, _ ->
+                AppSettings.customRules = ""
+                AppSettings.save(this)
+                vpnChanged = true
+                customRulesSub?.text = customRulesSummary()
+                AppLog.set("пользовательские правила", "список очищен")
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun dnsSummary() = when (AppSettings.dnsMode) {
@@ -284,6 +332,12 @@ class SettingsActivity : AppCompatActivity() {
             addView(linkRow("DNS-профиль", dnsSummary(), { dnsSub = it }) {
                 chooseDnsProfile()
             })
+            if (simple) {
+                addView(divider())
+                addView(linkRow("Исключения маршрутизации", customRulesSummary(), { customRulesSub = it }) {
+                    editCustomRules()
+                })
+            }
             addView(divider())
             val adBlockAllowed = Subscription.featureAllowed(this@SettingsActivity, "adblock")
             addView(switchRow("Блокировать рекламу и трекеры",
