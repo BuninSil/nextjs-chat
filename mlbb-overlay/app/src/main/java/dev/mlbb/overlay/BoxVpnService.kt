@@ -991,6 +991,21 @@ class BoxVpnService : VpnService(), PlatformInterface {
         if (plain.contains("ws closed: 1000") || plain.contains("ws closed: 1001") ||
             (plain.contains("endpoint not connected") && plain.contains("198.18."))
         ) return
+        val severity = when {
+            plain.startsWith("FATAL") || plain.startsWith("PANIC") -> "fatal"
+            plain.startsWith("ERROR") -> "error"
+            plain.startsWith("WARN") -> "warning"
+            else -> "notice"
+        }
+        val subsystem = when {
+            plain.contains("dns", true) || plain.contains("resolve", true) -> "dns"
+            plain.contains("tls", true) || plain.contains("handshake", true) -> "tls"
+            plain.contains("tun", true) || plain.contains("route", true) -> "tun-routing"
+            plain.contains("dial", true) || plain.contains("connect", true) -> "connection"
+            plain.contains("outbound", true) || plain.contains("proxy", true) -> "outbound"
+            else -> "core"
+        }
+        AppLog.add("CORE", "severity=$severity subsystem=$subsystem message=${plain.take(1800)}")
         val id = connId.find(plain)?.groupValues?.get(1)
         val dest = id?.let { synchronized(connDest) { connDest[it] } }?.split('\u0000')?.takeIf { it.size == 3 }
         VpnLog.add(if (dest != null) "$message  ⟶ ${dest[2]} через ${routeName(dest[0], dest[1])}" else message)
