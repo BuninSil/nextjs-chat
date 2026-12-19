@@ -135,7 +135,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun dnsSummary() = when (AppSettings.dnsMode) {
         AppSettings.DNS_GOOGLE -> "Google DNS · 8.8.8.8"
         AppSettings.DNS_QUAD9 -> "Quad9 · 9.9.9.9"
-        AppSettings.DNS_SYSTEM -> "Системный DNS оператора или Wi-Fi"
+        AppSettings.DNS_SYSTEM -> "Системный DNS · запросы видны оператору"
         else -> "Cloudflare · 1.1.1.1"
     }
 
@@ -144,7 +144,7 @@ class SettingsActivity : AppCompatActivity() {
             "Cloudflare · 1.1.1.1",
             "Google · 8.8.8.8",
             "Quad9 · 9.9.9.9",
-            "Системный DNS"
+            "Системный DNS · без DoH"
         )
         android.app.AlertDialog.Builder(this)
             .setTitle("DNS-профиль")
