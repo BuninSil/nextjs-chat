@@ -659,6 +659,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 upAt = System.currentTimeMillis()
             }
             RuleUpdater.markCoreStarted(this)
+            AppLog.add("RULE", "активные наборы: ${RuleUpdater.status(this)}")
             AppLog.vpn("VPN работает · полное время запуска ${android.os.SystemClock.elapsedRealtime() - startElapsed} мс · TUN=${tunPfd != null} · порты API/SOCKS назначены")
             RuleUpdater.updateInBackground(applicationContext)
             // Ядро помнит выбор серверов с прошлого запуска (кэш) — ставим нынешний явно:
