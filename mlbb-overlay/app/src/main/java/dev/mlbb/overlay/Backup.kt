@@ -137,6 +137,7 @@ object Backup {
         o.optJSONObject("extraSubscriptions")?.let { extra ->
             for (u in extra.keys()) Subscription.extraFile(ctx, u).writeText(extra.getString(u))
         }
+        Subscription.clearProviderProfiles(ctx)
         o.optJSONObject("providerProfiles")?.let { profiles ->
             for (u in profiles.keys()) Subscription.saveProviderProfile(ctx, u, profiles.getString(u))
         }
