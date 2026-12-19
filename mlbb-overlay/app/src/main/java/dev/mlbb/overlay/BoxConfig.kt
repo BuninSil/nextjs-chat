@@ -261,6 +261,9 @@ object BoxConfig {
             .put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
             // cloudflared/WARP (служебный канал на 7844) через WS-сервер рвётся каждые ~1.5 с — направляем напрямую
             .put(JSONObject().put("port", 7844).put("outbound", "direct"))
+        // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
+        // сервер, а на время проверки — проверяемый
+        rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
         val ruleSets = JSONArray()
         fun ruleSet(tag: String, file: String) {
             ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
@@ -324,9 +327,6 @@ object BoxConfig {
             // В обходе без сервера QUIC (UDP 443) не пробить — отклоняем, приложения сразу идут по TCP
             rules.put(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
         }
-        // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
-        // сервер, а на время проверки — проверяемый
-        rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
         if (adBlock && rulesPath.isNotEmpty() && java.io.File(rulesPath, "geosite-category-ads-all.srs").exists()) {
             // Активный локальный набор обновляется приложением атомарно; ядро не зависит от сети при старте.
             ruleSet("ads", "geosite-category-ads-all.srs")
