@@ -150,15 +150,18 @@ object Report {
 
     private fun safeDiagnostics(ctx: Context): String {
         // Секретные строки исключаем целиком, а адреса и длинные токены дополнительно маскируем.
-        val forbidden = Regex("(?i)(подписк|subscription|secret|password|token|private dns|частн(ый|ого) dns|vless://|vmess://|trojan://|ss://)")
+        // Технические события подписки оставляем: адреса и ключи маскируются отдельно ниже.
+        val forbidden = Regex("(?i)(secret|password|token|private dns|частн(ый|ого) dns|vless://|vmess://|trojan://|ss://)")
         val ip = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
         val ipv6 = Regex("""(?i)\b(?:[0-9a-f]{1,4}:){2,}[0-9a-f:]{2,}\b""")
         val longToken = Regex("""[A-Za-z0-9_+/=-]{36,}""")
         val url = Regex("""(?i)https?://\S+""")
-        val categories = listOf("[APP]", "[UI]", "[SET]", "[ERR]", "[VPN]", "[CONN]", "[CORE]",
-            "[NET]", "[UPD]", "[AUTO]", "[SRV]", "[SUB]", "[TILE]", "[MON]", "[SPEED]")
-        val selected = AppLog.all().lineSequence()
-            .filter { line -> categories.any(line::contains) && !forbidden.containsMatchIn(line) }
+        val categories = listOf("APP", "SYS", "UI", "SET", "ERR", "VPN", "CONN", "CORE",
+            "NET", "UPD", "AUTO", "SRV", "SUB", "TILE", "MON", "SPEED")
+        // SQLite хранит семь дней хронологии и не зависит от ротации текстового файла.
+        val source = HistoryStore.exportText(2_000_000).ifBlank { AppLog.all() }
+        val selected = source.lineSequence()
+            .filter { line -> categories.any { line.contains("[$it]") } && !forbidden.containsMatchIn(line) }
             .toList()
             .takeLast(MAX_LOG_LINES)
             .map { line ->
