@@ -85,7 +85,8 @@ object RuleUpdater {
                     instanceFollowRedirects = true
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "FastVPN/${BuildConfig.VERSION_NAME}")
-                    prefs.getString("ruleEtag:${source.file}", null)?.let { setRequestProperty("If-None-Match", it) }
+                    // Пустая заглушка SRS (13 байт) ещё не является загруженной версией: для неё ETag не отправляем.
+                    if (target.length() > 13L) prefs.getString("ruleEtag:${source.file}", null)?.let { setRequestProperty("If-None-Match", it) }
                 }
                 val status = connection.responseCode
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
