@@ -64,10 +64,24 @@ class SettingsActivity : AppCompatActivity() {
         else -> "Все приложения"
     }
 
-    private fun routingSummary() = when (AppSettings.routingMode) {
-        AppSettings.ROUTE_GLOBAL -> "Global · весь трафик через VPN"
-        AppSettings.ROUTE_DIRECT -> "Direct · напрямую, без прокси"
-        else -> "Rule · российские сайты напрямую, остальные по правилам"
+    private fun routeName(mode: Int) = when (mode) {
+        AppSettings.ROUTE_GLOBAL -> "Global"
+        AppSettings.ROUTE_DIRECT -> "Direct"
+        else -> "Rule"
+    }
+
+    private fun routingSummary(): String {
+        val profile = Subscription.activeProviderProfile(this)
+        val effective = Subscription.effectiveRoutingMode(this, AppSettings.routingMode)
+        return when {
+            profile?.forcedRouteMode != null -> "${routeName(effective)} · задано провайдером"
+            profile?.allowedRouteModes != null -> "${routeName(effective)} · ограничения провайдера"
+            else -> when (effective) {
+                AppSettings.ROUTE_GLOBAL -> "Global · весь трафик через VPN"
+                AppSettings.ROUTE_DIRECT -> "Direct · напрямую, без прокси"
+                else -> "Rule · российские сайты напрямую, остальные по правилам"
+            }
+        }
     }
 
     private fun dnsSummary() = when (AppSettings.dnsMode) {
@@ -146,15 +160,29 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun chooseRoutingMode() {
-        val options = arrayOf(
-            "Rule · российские сайты напрямую, остальные через VPN",
-            "Global · весь интернет через выбранный сервер",
-            "Direct · весь трафик напрямую, без прокси"
-        )
+        val profile = Subscription.activeProviderProfile(this)
+        if (profile?.forcedRouteMode != null) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Режим задан провайдером")
+                .setMessage("Провайдер «${profile.title}» принудительно установил режим ${routeName(profile.forcedRouteMode)}.")
+                .setPositiveButton("Понятно", null)
+                .show()
+            return
+        }
+        val allowed = profile?.allowedRouteModes?.takeIf { it.isNotEmpty() }?.sorted()
+            ?: listOf(AppSettings.ROUTE_RULE, AppSettings.ROUTE_GLOBAL, AppSettings.ROUTE_DIRECT)
+        val options = allowed.map { mode ->
+            when (mode) {
+                AppSettings.ROUTE_GLOBAL -> "Global · весь интернет через выбранный сервер"
+                AppSettings.ROUTE_DIRECT -> "Direct · весь трафик напрямую, без прокси"
+                else -> "Rule · российские сайты напрямую, остальные через VPN"
+            }
+        }.toTypedArray()
+        val selected = allowed.indexOf(Subscription.effectiveRoutingMode(this, AppSettings.routingMode)).coerceAtLeast(0)
         android.app.AlertDialog.Builder(this)
             .setTitle("Режим маршрутизации")
-            .setSingleChoiceItems(options, AppSettings.routingMode) { dialog, which ->
-                AppSettings.routingMode = which
+            .setSingleChoiceItems(options, selected) { dialog, which ->
+                AppSettings.routingMode = allowed[which]
                 AppSettings.save(this)
                 vpnChanged = true
                 routingSub?.text = routingSummary()
@@ -187,6 +215,7 @@ class SettingsActivity : AppCompatActivity() {
         supportActionBar?.hide()
         Ui.applyWindow(this)
         AppSettings.load(this)
+        Subscription.load(this)
         builtTheme = AppSettings.theme
 
         val root = LinearLayout(this).apply {
