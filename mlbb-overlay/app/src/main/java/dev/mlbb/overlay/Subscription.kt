@@ -75,7 +75,7 @@ object Subscription {
                     website = url(header("profile-web-page-url")),
                     supportUrl = url(header("x-fastvpn-support-url")),
                     logoUrl = url(header("x-fastvpn-logo")),
-                    updateIntervalHours = (header("profile-update-interval")?.toIntOrNull() ?: 20).coerceIn(1, 168),
+                    updateIntervalHours = (header("profile-update-interval")?.toIntOrNull() ?: 20).coerceIn(6, 168),
                     forcedRouteMode = route(header("x-fastvpn-route-mode")),
                     recommendedRouteMode = route(header("x-fastvpn-recommended-route")),
                     allowedRouteModes = allowedRaw?.takeIf { it.isNotBlank() }?.split(",", ";")
@@ -89,7 +89,7 @@ object Subscription {
                 website = o.optString("website").takeIf { it.startsWith("http") },
                 supportUrl = o.optString("supportUrl").takeIf { it.startsWith("http") },
                 logoUrl = o.optString("logoUrl").takeIf { it.startsWith("http") },
-                updateIntervalHours = o.optInt("updateIntervalHours", 20).coerceIn(1, 168),
+                updateIntervalHours = o.optInt("updateIntervalHours", 20).coerceIn(6, 168),
                 forcedRouteMode = o.optInt("forcedRouteMode", -1).takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT },
                 recommendedRouteMode = o.optInt("recommendedRouteMode", -1).takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT },
                 allowedRouteModes = o.optJSONArray("allowedRouteModes")?.let { a -> (0 until a.length()).map { a.getInt(it) }.filter { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT }.toSet() },
@@ -498,7 +498,8 @@ object Subscription {
         val now = System.currentTimeMillis()
         val due = urls.filter { url ->
             val intervalHours = providerProfile(ctx, url)?.updateIntervalHours ?: 20
-            val last = prefs.getLong("subAt:${key(url)}", prefs.getLong("subAt", 0))
+            val legacyLast = if (url == AppSettings.subUrl) prefs.getLong("subAt", 0) else 0L
+            val last = prefs.getLong("subAt:${key(url)}", legacyLast)
             now - last >= intervalHours * 60L * 60L * 1000L
         }
         if (due.isEmpty()) return
@@ -692,6 +693,7 @@ object Subscription {
                 val provider = ProviderProfile.fromHeaders(url) { name -> c.getHeaderField(name) }
                 providerFile(ctx, url).writeText(provider.toJson().toString())
                 prefs.edit().putLong("subAt:${key(url)}", System.currentTimeMillis()).apply()
+                if (primary) prefs.edit().putLong("subAt", System.currentTimeMillis()).apply()
                 AppLog.sub("профиль провайдера: ${provider.title} · обновление раз в ${provider.updateIntervalHours} ч" +
                     (provider.forcedRouteMode?.let { " · режим принудительно ${listOf("Rule", "Global", "Direct")[it]}" } ?: ""))
                 c.getHeaderField("subscription-userinfo")?.let {
