@@ -72,8 +72,14 @@ object AutoUpdate {
         AppSettings.load(ctx)
         // Идёт матч MLBB — ничего не качаем, чтобы не отнимать канал у игры
         if (MatchTracker.inMatch) { AppLog.upd("фоновая задача: идёт матч — пропускаю"); return }
-        AppLog.upd("фоновая задача: подписка и обновления")
-        // Подписка: раз в сутки обновить и предупредить, если кончается срок или трафик
+        AppLog.upd("фоновая задача: подписка, правила и обновления")
+        // Правила обновляются отдельно от APK и только после проверки SRS-сигнатуры/версии.
+        try {
+            RuleUpdater.updateNow(ctx)
+        } catch (e: Exception) {
+            AppLog.err("фоновое обновление rule-set", e)
+        }
+        // Подписка: обновить и предупредить, если кончается срок или трафик.
         try {
             Subscription.refreshInBackground(ctx)
             subscriptionWarning(ctx)
