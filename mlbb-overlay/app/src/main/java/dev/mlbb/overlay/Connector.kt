@@ -418,6 +418,7 @@ object Connector {
     /** Когда последний раз сменилась сеть (переезд, вышка, Wi-Fi ↔ мобильная) и не ждёт ли сторож */
     @Volatile private var netChangedAt = 0L
     @Volatile private var netKick = false
+    @Volatile private var wakeKick = false
 
     /**
      * Сеть сменилась: в дороге каждый город и область — свой интернет и свои блокировки.
@@ -429,6 +430,15 @@ object Connector {
         netChangedAt = System.currentTimeMillis()
         netKick = true
         AppLog.conn("сторож: $why — проверю связь")
+    }
+
+    /** Экран/Doze вернули CPU: ускоряем цикл сторожа, не ожидая обычного 30-секундного интервала. */
+    fun onDeviceInteractive(ctx: Context, why: String) {
+        if (!BoxVpnService.isRunning || AppSettings.gameMode) return
+        netChangedAt = System.currentTimeMillis()
+        wakeKick = true
+        netKick = true
+        AppLog.conn("сторож разбужен событием устройства: $why — срочная проверка текущего сервера")
     }
 
     /** Мгновенное переключение на горячий запасной; полный подбор (новый запасной) — через пару минут. */
@@ -498,8 +508,10 @@ object Connector {
                     val until = System.currentTimeMillis() + if (fast) 10_000 else 30_000
                     while (System.currentTimeMillis() < until && !netKick) Thread.sleep(500)
                     if (netKick) {
+                        val urgentWake = wakeKick
                         netKick = false
-                        Thread.sleep(4000)
+                        wakeKick = false
+                        Thread.sleep(if (urgentWake) 900 else 4000)
                     }
                 } catch (_: InterruptedException) { break }
                 if (!BoxVpnService.isRunning || busy) continue
