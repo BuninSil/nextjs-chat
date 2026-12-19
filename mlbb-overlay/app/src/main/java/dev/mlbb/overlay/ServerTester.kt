@@ -30,7 +30,7 @@ object ServerTester {
     private const val RU_BONUS = 10
     private const val UDP_BONUS = 8
 
-    data class Result(val medianMs: Int, val jitterMs: Int, val score: Int)
+    data class Result(val medianMs: Int, val jitterMs: Int, val score: Int, val lossPercent: Int = 0)
 
     /**
      * Результаты замеров. results[tag] == null и containsKey(tag) — сервер не ответил.
@@ -387,7 +387,7 @@ object ServerTester {
                         var score = median + jitter / 2 + lost * 400
                         if (game && isRussian(n)) score -= RU_BONUS
                         if (game && n.nativeUdp) score -= UDP_BONUS
-                        Result(median, jitter, score)
+                        Result(median, jitter, score, lost * 100 / 2)
                     }
                 } else {
                     // VPN не поднят — приблизительно, по TCP до самого сервера
@@ -402,7 +402,7 @@ object ServerTester {
                         var score = best + jitter / 2
                         if (game && isRussian(n)) score -= RU_BONUS
                         if (game && n.nativeUdp) score -= UDP_BONUS
-                        Result(best, jitter, score)
+                        Result(best, jitter, score, (3 - samples.size) * 100 / 3)
                     }
                 }
                 if (generation == measurementGeneration.get()) results.put(n.tag, r)
@@ -426,7 +426,10 @@ object ServerTester {
         val byTag = nodes.associateBy { it.tag }
         var ranked = results.ranked()
         AppLog.srv("пинг до серверов: ответили ${ranked.size} из ${nodes.size} (сеть ${netKey(ctx)}); лучшие: " +
-            ranked.take(5).joinToString { t -> "${byTag[t]?.let { Ui.cleanName(it) }} ${results[t]?.medianMs} ms" })
+            ranked.take(5).joinToString { t ->
+                val r = results[t]
+                "${byTag[t]?.let { Ui.cleanName(it) }} ${r?.medianMs} ms · jitter ${r?.jitterMs} ms · потери ${r?.lossPercent}%"
+            })
         if (game) {
             // Игровой режим: российские серверы всегда первыми (ближе к серверам MLBB в РФ),
             // зарубежные — только запасным вариантом
