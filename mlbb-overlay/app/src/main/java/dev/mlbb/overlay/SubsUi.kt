@@ -36,6 +36,13 @@ object SubsUi {
             parts += if (info.total > 0) String.format(java.util.Locale.US, "%.1f из %.0f ГБ", used, info.total / 1_073_741_824.0)
             else String.format(java.util.Locale.US, "%.1f ГБ", used)
         }
+        Subscription.providerProfile(ctx, url)?.let { profile ->
+            if (profile.title.isNotBlank() && profile.title != AppLog.host(url)) parts += "провайдер: ${profile.title}"
+            parts += "обновление раз в ${profile.updateIntervalHours} ч"
+            val routeName = { mode: Int -> listOf("Rule", "Global", "Direct").getOrElse(mode) { "Rule" } }
+            profile.forcedRouteMode?.let { parts += "режим ${routeName(it)} задан провайдером" }
+                ?: profile.allowedRouteModes?.let { parts += "режимы: ${it.sorted().joinToString("/") { mode -> routeName(mode) }}" }
+        }
         return parts.joinToString(" · ")
     }
 
