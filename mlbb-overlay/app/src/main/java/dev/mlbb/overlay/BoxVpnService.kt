@@ -859,10 +859,11 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 coreNetwork = if (name != null) network else null
                 if (name == null) {
                     if (lastKey != "") {
+                        val lostInterface = lastKey
                         lastKey = ""
                         lastDns = null
                         signalNetworkChange()
-                        AppLog.net("сеть пропала")
+                        AppLog.net("сеть пропала · интерфейс=$lostInterface")
                         listener.updateDefaultInterface("", -1, false, false)
                     }
                     return
@@ -886,6 +887,14 @@ class BoxVpnService : VpnService(), PlatformInterface {
                         try { listener.updateDefaultInterface(name, idx, expensive, false) } catch (_: Exception) {}
                     }
                     if (addrsChanged || dnsChanged) {
+                        val caps = cm.getNetworkCapabilities(network)
+                        val transport = when {
+                            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+                            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+                            else -> "other"
+                        }
+                        AppLog.net("параметры сети изменились · интерфейс=$name/$idx · transport=$transport · validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} · адреса=${lp.linkAddresses.size} · DNS-серверов=${lp.dnsServers.size} · адрес изменился=$addrsChanged · DNS изменился=$dnsChanged")
                         signalNetworkChange()
                         try {
                             Connector.onNetworkChanged(
@@ -900,8 +909,14 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 lastKey = key
                 val caps = cm.getNetworkCapabilities(network)
                 val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+                val transport = when {
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+                    else -> "other"
+                }
                 listener.updateDefaultInterface(name, idx, expensive, false)
-                AppLog.net("сеть сменилась: $name (${ServerTester.netKey(this@BoxVpnService)}${if (expensive) ", платная" else ""})")
+                AppLog.net("сеть сменилась: $name/$idx · transport=$transport · validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} · адресов=${lp.linkAddresses.size} · DNS-серверов=${lp.dnsServers.size} · ${ServerTester.netKey(this@BoxVpnService)}${if (expensive) ", платная" else ""}")
                 // Автоподключение: на Wi-Fi выключить VPN, если он включался сам
                 try { AutoConnect.onNetworkChanged(this@BoxVpnService) } catch (_: Exception) {}
                 if (!first) {
