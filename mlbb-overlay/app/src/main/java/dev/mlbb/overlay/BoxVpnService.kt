@@ -858,7 +858,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 val name = lp?.interfaceName
                 coreNetwork = if (name != null) network else null
                 if (name == null) {
-                    if (lastKey != "") {
+                    if (!lastKey.isNullOrEmpty()) {
                         val lostInterface = lastKey
                         lastKey = ""
                         lastDns = null
