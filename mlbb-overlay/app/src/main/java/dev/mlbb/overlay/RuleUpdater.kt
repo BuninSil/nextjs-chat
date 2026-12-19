@@ -160,6 +160,24 @@ object RuleUpdater {
         return version
     }
 
+    /** Краткий статус файлов для диагностического журнала; содержимое правил не экспортируется. */
+    fun status(ctx: Context): String {
+        val dir = File(prepare(ctx))
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        return sources.joinToString(" | ") { source ->
+            val file = File(dir, source.file)
+            val version = try {
+                file.inputStream().use { input ->
+                    val header = ByteArray(4)
+                    if (input.read(header) == 4 && header[0] == 0x53.toByte() &&
+                        header[1] == 0x52.toByte() && header[2] == 0x53.toByte()) header[3].toInt() and 0xff
+                    else 0
+                }
+            } catch (_: Exception) { 0 }
+            "${source.file}:exists=${file.exists()},bytes=${file.length()},srs=$version,updated=${prefs.getLong("ruleAt:${source.file}", 0L)},pending=${File(dir, source.file + ".pending").exists()},backup=${File(dir, source.file + ".bak").exists()}"
+        }
+    }
+
     /** Вызывается после успешного старта ядра: новые правила приняты, pending-маркеры больше не нужны. */
     fun markCoreStarted(ctx: Context) {
         synchronized(updateLock) {
