@@ -285,7 +285,14 @@ class SettingsActivity : AppCompatActivity() {
                 chooseDnsProfile()
             })
             addView(divider())
-            addView(switchRow("Блокировать рекламу и трекеры", "Рекламные и следящие домены не загружаются", AppSettings.adBlock) {
+            val adBlockAllowed = Subscription.featureAllowed(this@SettingsActivity, "adblock")
+            addView(switchRow("Блокировать рекламу и трекеры",
+                if (adBlockAllowed) "Рекламные и следящие домены не загружаются" else "Отключено политикой провайдера",
+                AppSettings.adBlock && adBlockAllowed) {
+                if (!adBlockAllowed) {
+                    Toast.makeText(this@SettingsActivity, "Провайдер не разрешает эту функцию", Toast.LENGTH_LONG).show()
+                    return@switchRow
+                }
                 AppSettings.adBlock = it; vpnChanged = true
             })
             addView(divider())
@@ -295,9 +302,15 @@ class SettingsActivity : AppCompatActivity() {
                 AppSettings.compatStack = it; vpnChanged = true
             })
             addView(divider())
+            val reserveAllowed = Subscription.featureAllowed(this@SettingsActivity, "free-reserve")
             addView(switchRow("Резерв: бесплатные публичные серверы",
-                "Когда ничего другого не работает. Их держат посторонние люди — используется в последнюю очередь",
-                AppSettings.freeReserve) {
+                if (reserveAllowed) "Когда ничего другого не работает. Их держат посторонние люди — используется в последнюю очередь"
+                else "Отключено политикой провайдера",
+                AppSettings.freeReserve && reserveAllowed) {
+                if (!reserveAllowed) {
+                    Toast.makeText(this@SettingsActivity, "Провайдер не разрешает резервные серверы", Toast.LENGTH_LONG).show()
+                    return@switchRow
+                }
                 AppSettings.freeReserve = it; vpnChanged = true
                 if (it) Thread { try { Subscription.refreshReserve(applicationContext, force = true) } catch (_: Exception) {} }.start()
             })
