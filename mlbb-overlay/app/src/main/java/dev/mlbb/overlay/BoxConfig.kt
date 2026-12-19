@@ -1,6 +1,7 @@
 package dev.mlbb.overlay
 
 import org.json.JSONArray
+import java.net.IDN
 import org.json.JSONObject
 
 /**
@@ -145,6 +146,7 @@ object BoxConfig {
         /** Global — всё через выбранный сервер; Rule — правила; Direct — напрямую без прокси. */
         routingMode: Int = AppSettings.ROUTE_RULE,
         dnsMode: Int = AppSettings.DNS_CLOUDFLARE,
+        customRules: String = "",
     ): String {
         val routeMode = routingMode.takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT } ?: AppSettings.ROUTE_RULE
         val dnsProfile = dnsMode.takeIf { it in AppSettings.DNS_CLOUDFLARE..AppSettings.DNS_SYSTEM } ?: AppSettings.DNS_CLOUDFLARE
@@ -300,6 +302,46 @@ object BoxConfig {
             remoteRuleSet("ads-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs")
             adsTags.put("ads-updated")
             rules.put(JSONObject().put("rule_set", adsTags).put("action", "reject"))
+        }
+
+        // Пользовательские исключения применяются раньше встроенных правил Telegram/РФ/блокировок.
+        // Формат: DIRECT example.org, PROXY 203.0.113.0/24, BLOCK ads.example.org.
+        var customRuleCount = 0
+        for (line in customRules.lineSequence().take(500)) {
+            val entry = line.substringBefore('#').trim()
+            if (entry.isEmpty()) continue
+            val parts = entry.split(Regex("\\s+"), limit = 2)
+            if (parts.size != 2) continue
+            val action = parts[0].uppercase()
+            if (action !in setOf("DIRECT", "PROXY", "BLOCK")) continue
+            val target = parts[1].trim().removePrefix("*.")
+            if (target.isEmpty() || target.length > 260) continue
+            val rule = JSONObject()
+            if (target.contains('/')) {
+                val cidr = target.split("/", limit = 2)
+                val prefix = cidr.getOrNull(1)?.toIntOrNull() ?: continue
+                val address = cidr[0]
+                val valid = if (address.contains(':')) {
+                    prefix in 0..128 && address.matches(Regex("[0-9a-fA-F:]+"))
+                } else {
+                    val octets = address.split(".")
+                    prefix in 0..32 && octets.size == 4 && octets.all { it.toIntOrNull()?.let { n -> n in 0..255 } == true }
+                }
+                if (!valid) continue
+                rule.put("ip_cidr", JSONArray().put(target))
+            } else {
+                val ascii = try { IDN.toASCII(target.trimEnd('.')) } catch (_: Exception) { continue }
+                if (!ascii.contains('.') || ascii.length > 253 ||
+                    ascii.split('.').any { it.isBlank() || it.length > 63 || it.startsWith('-') || it.endsWith('-') }) continue
+                rule.put("domain_suffix", JSONArray().put(ascii.lowercase()))
+            }
+            when (action) {
+                "DIRECT" -> rule.put("outbound", "direct")
+                "PROXY" -> rule.put("outbound", "proxy")
+                "BLOCK" -> rule.put("action", "reject")
+            }
+            rules.put(rule)
+            customRuleCount++
         }
         if (lowTag != null && ruleRouting) {
             // QUIC (UDP 443) через сервер: у VLESS/Trojan UDP идёт хуже TCP — видео грузится
