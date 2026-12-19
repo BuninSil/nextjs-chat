@@ -30,6 +30,7 @@ object RuleUpdater {
     private const val MAX_EXPANDED = 160L * 1024L * 1024L
     private val running = AtomicBoolean(false)
     private val fileLock = Any()
+    private val updateLock = Any()
 
     /** Active path: bundled files are copied once, then remote updates replace these local files. */
     fun prepare(ctx: Context): String {
@@ -50,10 +51,15 @@ object RuleUpdater {
     fun updateInBackground(ctx: Context, force: Boolean = false) {
         if (!running.compareAndSet(false, true)) return
         Thread({
-            try { update(ctx.applicationContext, force) }
+            try { updateNow(ctx.applicationContext, force) }
             catch (e: Exception) { AppLog.err("обновление наборов правил завершилось ошибкой", e) }
             finally { running.set(false) }
         }, "FastVPN-RuleUpdater").apply { isDaemon = true; start() }
+    }
+
+    /** Синхронный вариант для JobService, чтобы система не завершила фоновую задачу раньше загрузки. */
+    fun updateNow(ctx: Context, force: Boolean = false) {
+        synchronized(updateLock) { update(ctx.applicationContext, force) }
     }
 
     private fun update(ctx: Context, force: Boolean) {
