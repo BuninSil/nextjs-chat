@@ -157,7 +157,7 @@ object Report {
         val longToken = Regex("""[A-Za-z0-9_+/=-]{36,}""")
         val url = Regex("""(?i)https?://\S+""")
         val categories = listOf("APP", "SYS", "UI", "SET", "ERR", "VPN", "CONN", "CORE",
-            "NET", "UPD", "AUTO", "SRV", "SUB", "TILE", "MON", "SPEED", "XRAY")
+            "NET", "UPD", "AUTO", "SRV", "SUB", "TILE", "MON", "SPEED", "XRAY", "RULE")
         // SQLite хранит семь дней хронологии и не зависит от ротации текстового файла.
         val source = HistoryStore.exportText(2_000_000).ifBlank { AppLog.all() }
         val selected = source.lineSequence()
