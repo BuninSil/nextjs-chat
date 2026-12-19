@@ -144,8 +144,17 @@ object BoxConfig {
         hasV6: Boolean = true,
         /** Global — всё через выбранный сервер; Rule — правила; Direct — напрямую без прокси. */
         routingMode: Int = AppSettings.ROUTE_RULE,
+        dnsMode: Int = AppSettings.DNS_CLOUDFLARE,
     ): String {
         val routeMode = routingMode.takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT } ?: AppSettings.ROUTE_RULE
+        val dnsProfile = dnsMode.takeIf { it in AppSettings.DNS_CLOUDFLARE..AppSettings.DNS_SYSTEM } ?: AppSettings.DNS_CLOUDFLARE
+        val dnsAddress = when (dnsProfile) {
+            AppSettings.DNS_GOOGLE -> "https://8.8.8.8/dns-query"
+            AppSettings.DNS_QUAD9 -> "https://9.9.9.9/dns-query"
+            AppSettings.DNS_SYSTEM -> "local"
+            else -> "https://1.1.1.1/dns-query"
+        }
+        val dnsDetour = if (directRouting || dnsProfile == AppSettings.DNS_SYSTEM) "direct" else "proxy"
         val ruleRouting = routeMode == AppSettings.ROUTE_RULE
         val directRouting = routeMode == AppSettings.ROUTE_DIRECT
         val outbounds = JSONArray()
@@ -342,7 +351,7 @@ object BoxConfig {
         // Адреса самих VPN-серверов резолвим через DNS сети (local).
         val dns = JSONObject()
             .put("servers", JSONArray()
-                .put(JSONObject().put("tag", "remote").put("address", "https://1.1.1.1/dns-query").put("detour", if (directRouting) "direct" else "proxy"))
+                .put(JSONObject().put("tag", "remote").put("address", dnsAddress).put("detour", dnsDetour))
                 .put(JSONObject().put("tag", "local").put("address", "local").put("detour", "direct"))
                 .put(JSONObject().put("tag", "fakeip").put("address", "fakeip")))
             .put("rules", JSONArray()
