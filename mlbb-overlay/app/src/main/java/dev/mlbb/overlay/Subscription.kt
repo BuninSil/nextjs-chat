@@ -59,7 +59,7 @@ object Subscription {
                 "direct" -> AppSettings.ROUTE_DIRECT
                 else -> null
             }
-            private fun url(value: String?) = value?.trim()?.takeIf {
+            private fun safeHttpUrl(value: String?) = value?.trim()?.takeIf {
                 it.startsWith("https://", true) || it.startsWith("http://", true)
             }?.take(512)
             private fun words(value: String?): Set<String>? = value?.takeIf { it.isNotBlank() }
@@ -72,9 +72,9 @@ object Subscription {
                 return ProviderProfile(
                     title = (header("profile-title") ?: header("x-fastvpn-provider-name"))
                         ?.trim()?.replace(Regex("[\\r\\n\\t]"), " ")?.take(100)?.takeIf { it.isNotEmpty() } ?: AppLog.host(url),
-                    website = url(header("profile-web-page-url")),
-                    supportUrl = url(header("x-fastvpn-support-url")),
-                    logoUrl = url(header("x-fastvpn-logo")),
+                    website = safeHttpUrl(header("profile-web-page-url")),
+                    supportUrl = safeHttpUrl(header("x-fastvpn-support-url")),
+                    logoUrl = safeHttpUrl(header("x-fastvpn-logo")),
                     updateIntervalHours = (header("profile-update-interval")?.toIntOrNull() ?: 20).coerceIn(6, 168),
                     forcedRouteMode = route(header("x-fastvpn-route-mode")),
                     recommendedRouteMode = route(header("x-fastvpn-recommended-route")),
