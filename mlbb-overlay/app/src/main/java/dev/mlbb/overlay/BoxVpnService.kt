@@ -558,6 +558,17 @@ class BoxVpnService : VpnService(), PlatformInterface {
      * Перезапуск ядра без выключения VPN-сервиса: уведомление и сервис остаются, ядро сразу
      * поднимается заново. Окно без туннеля — доли секунды, а не «выключить, ждать, включить».
      */
+    /** Запросить перезапуск из любого потока; фактическая операция всё равно идёт через очередь. */
+    private fun requestCoreRestart(reason: String) {
+        lifecycleExecutor.execute {
+            val token = synchronized(startLock) {
+                if (stopRequested || !isRunning) null
+                else runGeneration.incrementAndGet().also { isStarting = true }
+            }
+            if (token != null) restartCore(reason, token)
+        }
+    }
+
     private fun restartCore(reason: String, token: Long) {
         AppLog.vpn("перезапуск ядра без выключения VPN: $reason")
         stopBox(keepForeground = true)
@@ -897,7 +908,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                     // Ждём, пока подключение доделается, чтобы не перебить его на полпути
                     var waited = 0
                     while ((isStarting || Connector.busy) && waited < 30_000) { Thread.sleep(300); waited += 300 }
-                    if (isRunning) restartCore("режим совместимости") else Connector.connect(ctx)
+                    if (isRunning) requestCoreRestart("режим совместимости") else Connector.connect(ctx)
                 } finally {
                     compatSwitching = false
                 }
