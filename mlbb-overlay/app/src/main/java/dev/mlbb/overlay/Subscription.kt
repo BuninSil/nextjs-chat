@@ -64,7 +64,7 @@ object Subscription {
             }?.take(512)
             private fun words(value: String?): Set<String>? = value?.takeIf { it.isNotBlank() }
                 ?.split(",", ";", " ")?.map { it.trim().lowercase() }
-                ?.filter { it.matches(Regex("[a-z0-9-]{1,32}")) }?.toSet()
+                ?.filter { it.matches(Regex("[a-z0-9-]{1,32}")) }?.toSet()?.takeIf { it.isNotEmpty() }
 
             fun fromHeaders(url: String, header: (String) -> String?): ProviderProfile {
                 val allowedRaw = header("x-fastvpn-allowed-routes")
@@ -79,7 +79,7 @@ object Subscription {
                     forcedRouteMode = route(header("x-fastvpn-route-mode")),
                     recommendedRouteMode = route(header("x-fastvpn-recommended-route")),
                     allowedRouteModes = allowedRaw?.takeIf { it.isNotBlank() }?.split(",", ";")
-                        ?.mapNotNull { route(it) }?.toSet(),
+                        ?.mapNotNull { route(it) }?.toSet()?.takeIf { it.isNotEmpty() },
                     allowedFeatures = words(featuresRaw),
                 )
             }
