@@ -141,7 +141,8 @@ class BoxVpnService : VpnService(), PlatformInterface {
             lifecycleExecutor.execute {
                 stopBox()
                 if (manual) AutoConnect.onManualStop(applicationContext) else AutoConnect.arm(applicationContext)
-                stopSelf()
+                // Если после STOP уже пришёл новый START, не уничтожаем сервис под ним.
+                stopSelfResult(startId)
             }
             return START_NOT_STICKY
         }
@@ -167,7 +168,9 @@ class BoxVpnService : VpnService(), PlatformInterface {
         startForegroundCompat()
         if (intent == null) AppLog.vpn("сервис перезапущен системой (постоянный VPN или после выгрузки)")
         val startToken = synchronized(startLock) {
-            if (isRunning || isStarting) null
+            // Быстрый STOP → START: STOP уже стоит в очереди, поэтому ставим новый запуск
+            // следом за очисткой старого ядра, а не теряем нажатие из-за isRunning=true.
+            if ((isRunning || isStarting) && !stopRequested) null
             else {
                 stopRequested = false
                 isStarting = true
