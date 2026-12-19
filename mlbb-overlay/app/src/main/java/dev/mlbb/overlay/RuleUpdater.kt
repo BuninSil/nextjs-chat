@@ -26,6 +26,7 @@ object RuleUpdater {
         Source("geoip_proxy.srs", "https://github.com/Aligotr/rule-set-ru/releases/latest/download/geoip_proxy.srs"),
     )
     private const val UPDATE_INTERVAL = 24L * 60L * 60L * 1000L
+    private const val RETRY_INTERVAL = 6L * 60L * 60L * 1000L
     private const val MAX_COMPRESSED = 40 * 1024 * 1024
     private const val MAX_EXPANDED = 160L * 1024L * 1024L
     private val running = AtomicBoolean(false)
@@ -75,8 +76,11 @@ object RuleUpdater {
         AppLog.add("RULE", "проверка обновлений правил · force=$force · наборов=${sources.size}")
         for (source in sources) {
             val target = File(dir, source.file)
+            val now = System.currentTimeMillis()
             val last = prefs.getLong("ruleAt:${source.file}", 0L)
-            if (!force && target.exists() && System.currentTimeMillis() - last < UPDATE_INTERVAL) continue
+            val failedAt = prefs.getLong("ruleFailAt:${source.file}", 0L)
+            if (!force && target.exists() &&
+                (now - last < UPDATE_INTERVAL || now - failedAt < RETRY_INTERVAL)) continue
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(source.url).openConnection() as HttpURLConnection).apply {
@@ -90,7 +94,8 @@ object RuleUpdater {
                 }
                 val status = connection.responseCode
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                    prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis()).apply()
+                    prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis())
+                        .putLong("ruleFailAt:${source.file}", 0L).apply()
                     AppLog.add("RULE", "набор актуален · ${source.file} · HTTP 304")
                     continue
                 }
@@ -111,10 +116,12 @@ object RuleUpdater {
                     }
                 }
                 val edit = prefs.edit().putLong("ruleAt:${source.file}", System.currentTimeMillis())
+                    .putLong("ruleFailAt:${source.file}", 0L)
                 connection.getHeaderField("ETag")?.let { edit.putString("ruleEtag:${source.file}", it) }
                 edit.apply()
                 AppLog.add("RULE", "набор обновлён · ${source.file} · bytes=${bytes.size} · SRS v$version · backup=${backup.exists()}")
             } catch (e: Exception) {
+                prefs.edit().putLong("ruleFailAt:${source.file}", System.currentTimeMillis()).apply()
                 AppLog.add("RULE", "обновление не удалось · ${source.file} · fallback=${target.exists()} · ${e.javaClass.simpleName}: ${e.message?.take(180)}")
             } finally {
                 connection?.disconnect()
