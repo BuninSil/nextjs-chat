@@ -265,6 +265,8 @@ object BoxConfig {
             if (hasV6) rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS6).put("outbound", "direct"))
             rules.put(JSONObject().put("domain_suffix", TG_DOMAINS).put("outbound", "tg"))
             rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS).put("outbound", "tg"))
+            remoteRuleSet("telegram-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/telegram.srs")
+            rules.put(JSONObject().put("rule_set", JSONArray().put("telegram-updated")).put("outbound", "tg"))
         }
         if (!directRouting) {
             // В режимах с прокси IPv6 не проксируем (у многих серверов его нет): приложение идёт по IPv4.
@@ -331,6 +333,9 @@ object BoxConfig {
             rules.put(JSONObject().put("domain_suffix", BLOCKED_DOMAINS).put("outbound", "abroad"))
             remoteRuleSet("blocked-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/ru-blocked.srs")
             rules.put(JSONObject().put("rule_set", JSONArray().put("blocked-updated")).put("outbound", "abroad"))
+            // Отдельный GeoIP-набор покрывает заблокированные IP/подсети, которых нет в доменных списках.
+            remoteRuleSet("geoip-proxy-updated", "https://github.com/Aligotr/rule-set-ru/releases/latest/download/geoip_proxy.srs")
+            rules.put(JSONObject().put("rule_set", JSONArray().put("geoip-proxy-updated")).put("outbound", "abroad"))
         }
         if (abroadTag != null && ruleRouting && !ruDirect) {
             // Российские сайты без «напрямую» — через выбранный сервер (остальное идёт через зарубежный).
