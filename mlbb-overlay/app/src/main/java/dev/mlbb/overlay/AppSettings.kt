@@ -57,6 +57,12 @@ object AppSettings {
     const val ROUTE_GLOBAL = 1
     const val ROUTE_DIRECT = 2
     @Volatile var routingMode = ROUTE_RULE
+    /** DNS-профиль: Cloudflare, Google, Quad9 или системный DNS. */
+    const val DNS_CLOUDFLARE = 0
+    const val DNS_GOOGLE = 1
+    const val DNS_QUAD9 = 2
+    const val DNS_SYSTEM = 3
+    @Volatile var dnsMode = DNS_CLOUDFLARE
     /** Российские сайты (банки, Госуслуги, маркетплейсы…) — напрямую в режиме Rule. */
     @Volatile var ruDirect = true
     /** Блокировать рекламу и трекеры */
@@ -137,6 +143,7 @@ object AppSettings {
         anim = p.getString("anim", ANIM_WARP)?.takeIf { it in setOf(ANIM_WARP, ANIM_GAUGE, ANIM_RADAR, ANIM_GLOBE) } ?: ANIM_WARP
         ruDirect = p.getBoolean("ruDirect", true)
         routingMode = p.getInt("routingMode", ROUTE_RULE).takeIf { it in ROUTE_RULE..ROUTE_DIRECT } ?: ROUTE_RULE
+        dnsMode = p.getInt("dnsMode", DNS_CLOUDFLARE).takeIf { it in DNS_CLOUDFLARE..DNS_SYSTEM } ?: DNS_CLOUDFLARE
         autoOnMobile = p.getBoolean("autoOnMobile", false)
         autoOffWifi = p.getBoolean("autoOffWifi", true)
         appsMode = p.getInt("appsMode", APPS_ALL)
@@ -193,6 +200,7 @@ object AppSettings {
             .putString("anim", anim)
             .putBoolean("ruDirect", ruDirect)
             .putInt("routingMode", routingMode)
+            .putInt("dnsMode", dnsMode)
             .putBoolean("autoOnMobile", autoOnMobile)
             .putBoolean("autoOffWifi", autoOffWifi)
             .putInt("appsMode", appsMode)
