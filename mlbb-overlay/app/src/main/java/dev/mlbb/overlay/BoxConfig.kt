@@ -149,16 +149,16 @@ object BoxConfig {
         customRules: String = "",
     ): String {
         val routeMode = routingMode.takeIf { it in AppSettings.ROUTE_RULE..AppSettings.ROUTE_DIRECT } ?: AppSettings.ROUTE_RULE
+        val ruleRouting = routeMode == AppSettings.ROUTE_RULE
+        val directRouting = routeMode == AppSettings.ROUTE_DIRECT
         val dnsProfile = dnsMode.takeIf { it in AppSettings.DNS_CLOUDFLARE..AppSettings.DNS_SYSTEM } ?: AppSettings.DNS_CLOUDFLARE
         val dnsAddress = when (dnsProfile) {
-            AppSettings.DNS_GOOGLE -> "https://8.8.8.8/dns-query"
-            AppSettings.DNS_QUAD9 -> "https://9.9.9.9/dns-query"
+            AppSettings.DNS_GOOGLE -> "https://dns.google/dns-query"
+            AppSettings.DNS_QUAD9 -> "https://dns.quad9.net/dns-query"
             AppSettings.DNS_SYSTEM -> "local"
             else -> "https://1.1.1.1/dns-query"
         }
         val dnsDetour = if (directRouting || dnsProfile == AppSettings.DNS_SYSTEM) "direct" else "proxy"
-        val ruleRouting = routeMode == AppSettings.ROUTE_RULE
-        val directRouting = routeMode == AppSettings.ROUTE_DIRECT
         val outbounds = JSONArray()
         val tags = JSONArray()
         if (bypassPort != null) {
@@ -426,8 +426,13 @@ object BoxConfig {
             .put("rules", JSONArray()
                 .put(JSONObject().put("outbound", "any").put("server", "local"))
                 .apply {
-                    // Реклама — отказ уже на DNS: приложение сразу понимает, что адреса нет, и не ждёт
-                    if (adBlock && rulesPath.isNotEmpty()) put(JSONObject().put("rule_set", JSONArray().put("ads")).put("action", "reject"))
+                    // Реклама — отказ уже на DNS: приложение сразу понимает, что адреса нет, и не ждёт.
+                    if (adBlock) {
+                        val adsDnsTags = JSONArray()
+                        if (rulesPath.isNotEmpty()) adsDnsTags.put("ads")
+                        adsDnsTags.put("ads-updated")
+                        put(JSONObject().put("rule_set", adsDnsTags).put("action", "reject"))
+                    }
                 }
                 .put(JSONObject().put("query_type", JSONArray().put("A").put("AAAA")).put("server", "fakeip")))
             .put("fakeip", JSONObject().put("enabled", true).put("inet4_range", "198.18.0.0/15"))
