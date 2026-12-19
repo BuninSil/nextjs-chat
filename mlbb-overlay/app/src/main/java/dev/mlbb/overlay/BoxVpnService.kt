@@ -587,7 +587,10 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 xrayPorts = xrayPorts,
                 ruDirect = AppSettings.ruDirect,
                 adBlock = AppSettings.adBlock && Subscription.featureAllowed(this, "adblock"),
-                rulesPath = try { BoxConfig.rulesDir(this) } catch (_: Exception) { "" },
+                rulesPath = try { RuleUpdater.prepare(this) } catch (e: Exception) {
+                    AppLog.err("не удалось подготовить локальные наборы правил", e)
+                    try { BoxConfig.rulesDir(this) } catch (_: Exception) { "" }
+                },
                 appsMode = if (Subscription.featureAllowed(this, "per-app")) AppSettings.appsMode else AppSettings.APPS_ALL,
                 appsList = if (Subscription.featureAllowed(this, "per-app")) AppSettings.appsList else emptySet(),
                 compatStack = AppSettings.compatStack,
@@ -615,15 +618,31 @@ class BoxVpnService : VpnService(), PlatformInterface {
             val service = try {
                 Libbox.newService(config(cacheFile.path), this).also { first = it; it.start() }
             } catch (e: Exception) {
-                // Кэш занят или повреждён — не повод оставаться без VPN: стираем и запускаем без него
-                AppLog.err("ядро не запустилось с кэшем — пробую без него", e)
+                val rolledBack = RuleUpdater.rollbackPending(this)
+                AppLog.err(if (rolledBack) "ядро не запустилось с новыми правилами — откатываю rule-set и повторяю запуск"
+                    else "ядро не запустилось с кэшем — пробую без него", e)
                 try { first?.close() } catch (_: Exception) {}
                 try { tunPfd?.close() } catch (_: Exception) {}
                 tunPfd = null
-                cacheFile.delete()
                 ensureStartAllowed(token)
-                AppLog.vpn("этап=sing_box_start_retry · cache=false")
-                Libbox.newService(config(""), this).also { it.start() }
+                if (rolledBack) {
+                    try {
+                        AppLog.vpn("этап=sing_box_start_retry · rules=rollback · cache=true")
+                        Libbox.newService(config(cacheFile.path), this).also { first = it; it.start() }
+                    } catch (retryError: Exception) {
+                        AppLog.err("повторный запуск после отката правил не удался — пробую без кэша", retryError)
+                        try { first?.close() } catch (_: Exception) {}
+                        try { tunPfd?.close() } catch (_: Exception) {}
+                        tunPfd = null
+                        cacheFile.delete()
+                        ensureStartAllowed(token)
+                        Libbox.newService(config(""), this).also { it.start() }
+                    }
+                } else {
+                    cacheFile.delete()
+                    AppLog.vpn("этап=sing_box_start_retry · cache=false")
+                    Libbox.newService(config(""), this).also { it.start() }
+                }
             }
             AppLog.vpn("этап=sing_box_started · заняло ${android.os.SystemClock.elapsedRealtime() - coreStartAt} мс")
             synchronized(startLock) {
@@ -639,7 +658,9 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 isRunning = true
                 upAt = System.currentTimeMillis()
             }
+            RuleUpdater.markCoreStarted(this)
             AppLog.vpn("VPN работает · полное время запуска ${android.os.SystemClock.elapsedRealtime() - startElapsed} мс · TUN=${tunPfd != null} · порты API/SOCKS назначены")
+            RuleUpdater.updateInBackground(applicationContext)
             // Ядро помнит выбор серверов с прошлого запуска (кэш) — ставим нынешний явно:
             // номера серверов после обновления подписки могли сменить смысл
             Thread {
