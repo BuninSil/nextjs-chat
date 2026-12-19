@@ -272,38 +272,6 @@ object BoxConfig {
             ruleSets.put(JSONObject().put("type", "remote").put("tag", tag).put("format", "binary")
                 .put("url", url).put("download_detour", "direct").put("update_interval", "24h"))
         }
-        if (abroadTag != null && ruleRouting) {
-            // Telegram — по своему маршруту «tg». Его адреса в IPv6 — напрямую, но только если v6 реально
-            // есть у сети (иначе был бы тот же «network unreachable»); без v6 они и не возникнут.
-            if (hasV6) rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS6).put("outbound", "direct"))
-            rules.put(JSONObject().put("domain_suffix", TG_DOMAINS).put("outbound", "tg"))
-            rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS).put("outbound", "tg"))
-            remoteRuleSet("telegram-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/telegram.srs")
-            rules.put(JSONObject().put("rule_set", JSONArray().put("telegram-updated")).put("outbound", "tg"))
-        }
-        if (!directRouting) {
-            // В режимах с прокси IPv6 не проксируем (у многих серверов его нет): приложение идёт по IPv4.
-            rules.put(JSONObject().put("ip_version", 6).put("action", "reject"))
-        }
-        if (selected == XrayCore.BYPASS && !directRouting) {
-            // В обходе без сервера QUIC (UDP 443) не пробить — отклоняем, приложения сразу идут по TCP
-            rules.put(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
-        }
-        // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
-        // сервер, а на время проверки — проверяемый
-        rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
-        if (adBlock) {
-            // Статический набор из APK — fallback; свежий список обновляется ядром раз в сутки.
-            val adsTags = JSONArray()
-            if (rulesPath.isNotEmpty()) {
-                ruleSet("ads", "geosite-category-ads-all.srs")
-                adsTags.put("ads")
-            }
-            remoteRuleSet("ads-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs")
-            adsTags.put("ads-updated")
-            rules.put(JSONObject().put("rule_set", adsTags).put("action", "reject"))
-        }
-
         // Пользовательские исключения применяются раньше встроенных правил Telegram/РФ/блокировок.
         // Формат: DIRECT example.org, PROXY 203.0.113.0/24, BLOCK ads.example.org.
         var customRuleCount = 0
@@ -343,6 +311,38 @@ object BoxConfig {
             rules.put(rule)
             customRuleCount++
         }
+        if (abroadTag != null && ruleRouting) {
+            // Telegram — по своему маршруту «tg». Его адреса в IPv6 — напрямую, но только если v6 реально
+            // есть у сети (иначе был бы тот же «network unreachable»); без v6 они и не возникнут.
+            if (hasV6) rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS6).put("outbound", "direct"))
+            rules.put(JSONObject().put("domain_suffix", TG_DOMAINS).put("outbound", "tg"))
+            rules.put(JSONObject().put("ip_cidr", TELEGRAM_CIDRS).put("outbound", "tg"))
+            remoteRuleSet("telegram-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/telegram.srs")
+            rules.put(JSONObject().put("rule_set", JSONArray().put("telegram-updated")).put("outbound", "tg"))
+        }
+        if (!directRouting) {
+            // В режимах с прокси IPv6 не проксируем (у многих серверов его нет): приложение идёт по IPv4.
+            rules.put(JSONObject().put("ip_version", 6).put("action", "reject"))
+        }
+        if (selected == XrayCore.BYPASS && !directRouting) {
+            // В обходе без сервера QUIC (UDP 443) не пробить — отклоняем, приложения сразу идут по TCP
+            rules.put(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
+        }
+        // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
+        // сервер, а на время проверки — проверяемый
+        rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
+        if (adBlock) {
+            // Статический набор из APK — fallback; свежий список обновляется ядром раз в сутки.
+            val adsTags = JSONArray()
+            if (rulesPath.isNotEmpty()) {
+                ruleSet("ads", "geosite-category-ads-all.srs")
+                adsTags.put("ads")
+            }
+            remoteRuleSet("ads-updated", "https://raw.githubusercontent.com/yularzhi/geosite_russia/release/sing-box/category-ads-all.srs")
+            adsTags.put("ads-updated")
+            rules.put(JSONObject().put("rule_set", adsTags).put("action", "reject"))
+        }
+
         if (lowTag != null && ruleRouting) {
             // QUIC (UDP 443) через сервер: у VLESS/Trojan UDP идёт хуже TCP — видео грузится
             // медленнее и рвётся. Отклоняем — браузер и YouTube сразу переходят на TCP.
