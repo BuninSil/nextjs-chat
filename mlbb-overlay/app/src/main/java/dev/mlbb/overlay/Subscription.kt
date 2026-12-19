@@ -218,7 +218,7 @@ object Subscription {
         val profile = activeProviderProfile(ctx) ?: return requested
         profile.forcedRouteMode?.let { return it }
         val allowed = profile.allowedRouteModes ?: return requested
-        if (requested in allowed) return requested
+        if (allowed.isEmpty() || requested in allowed) return requested
         return profile.recommendedRouteMode?.takeIf { it in allowed }
             ?: allowed.minOrNull() ?: AppSettings.ROUTE_RULE
     }
@@ -226,7 +226,7 @@ object Subscription {
     fun routeModeAllowed(ctx: Context, mode: Int): Boolean {
         val profile = activeProviderProfile(ctx) ?: return true
         if (profile.forcedRouteMode != null) return profile.forcedRouteMode == mode
-        return profile.allowedRouteModes?.let { mode in it } ?: true
+        return profile.allowedRouteModes?.let { it.isEmpty() || mode in it } ?: true
     }
 
     fun featureAllowed(ctx: Context, feature: String): Boolean =
