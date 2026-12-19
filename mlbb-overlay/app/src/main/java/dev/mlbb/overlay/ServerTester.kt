@@ -527,7 +527,7 @@ object ServerTester {
      * подключаемся к первому живому. Возвращает тег резервного сервера или null.
      */
     fun pickReserve(ctx: Context): String? {
-        if (!AppSettings.freeReserve) return null
+        if (!AppSettings.freeReserve || !Subscription.featureAllowed(ctx, "free-reserve")) return null
         val p = BoxVpnService.ports ?: return null
         Subscription.refreshReserve(ctx) // обновит список, если устарел; свежий не трогает
         val reserve = Subscription.usable(ctx).filter { Subscription.isReserve(it) }
