@@ -208,6 +208,11 @@ object Subscription {
         catch (e: Exception) { AppLog.err("не удалось восстановить профиль провайдера", e) }
     }
 
+    fun clearProviderProfiles(ctx: Context) {
+        ctx.filesDir.listFiles()?.filter { it.name.startsWith("subscription-") && it.name.endsWith("-provider.json") }
+            ?.forEach { it.delete() }
+    }
+
     fun activeProviderProfile(ctx: Context): ProviderProfile? {
         val url = nodes.firstOrNull { it.tag == AppSettings.selectedTag }?.let { urlOf(it) }
             ?.takeIf { it.startsWith("http") } ?: AppSettings.subUrl
