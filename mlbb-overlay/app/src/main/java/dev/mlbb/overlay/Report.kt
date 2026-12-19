@@ -151,7 +151,7 @@ object Report {
     private fun safeDiagnostics(ctx: Context): String {
         // Секретные строки исключаем целиком, а адреса и длинные токены дополнительно маскируем.
         // Технические события подписки оставляем: адреса и ключи маскируются отдельно ниже.
-        val forbidden = Regex("(?i)(secret|password|token|private dns|частн(ый|ого) dns|vless://|vmess://|trojan://|ss://)")
+        val forbidden = Regex("(?i)(secret|password|token|vless://|vmess://|trojan://|ss://)")
         val ip = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
         val ipv6 = Regex("""(?i)\b(?:[0-9a-f]{1,4}:){2,}[0-9a-f:]{2,}\b""")
         val longToken = Regex("""[A-Za-z0-9_+/=-]{36,}""")
