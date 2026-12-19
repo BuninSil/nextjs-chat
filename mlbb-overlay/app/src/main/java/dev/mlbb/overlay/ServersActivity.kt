@@ -551,12 +551,16 @@ class ServersActivity : AppCompatActivity() {
     /** Управление подпиской из заголовка группы: обновить или удалить. */
     private fun manage(url: String) {
         AppLog.ui("управление подпиской ${SubsUi.title(url)}")
+        val hasProfile = Subscription.providerProfile(this, url) != null
+        val items = if (hasProfile) arrayOf("Обновить", "Информация о провайдере", "Удалить")
+            else arrayOf("Обновить", "Удалить")
         android.app.AlertDialog.Builder(this)
             .setTitle(SubsUi.title(url))
-            .setItems(arrayOf("Обновить", "Удалить")) { _, which ->
-                when (which) {
-                    0 -> SubsUi.update(this, url) { adapter.reload() }
-                    1 -> SubsUi.confirmRemove(this, url) { adapter.reload() }
+            .setItems(items) { _, which ->
+                when {
+                    which == 0 -> SubsUi.update(this, url) { adapter.reload() }
+                    hasProfile && which == 1 -> SubsUi.providerInfo(this, url)
+                    else -> SubsUi.confirmRemove(this, url) { adapter.reload() }
                 }
             }
             .show()
