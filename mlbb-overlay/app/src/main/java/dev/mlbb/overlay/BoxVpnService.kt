@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -16,6 +18,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.util.Log
 import io.nekohasekai.libbox.BoxService
 import io.nekohasekai.libbox.InterfaceUpdateListener
@@ -168,6 +171,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
         }
         if (intent?.action == ACTION_AUTO) AutoConnect.onNotificationStart(applicationContext)
         startForegroundCompat()
+        registerDeviceStateMonitor()
         if (intent == null) AppLog.vpn("сервис перезапущен системой (постоянный VPN или после выгрузки)")
         val startToken = synchronized(startLock) {
             // Быстрый STOP → START: STOP уже стоит в очереди, поэтому ставим новый запуск
@@ -184,6 +188,86 @@ class BoxVpnService : VpnService(), PlatformInterface {
             lifecycleExecutor.execute { startBox(startToken) }
         }
         return START_STICKY
+    }
+
+    /** Экран и Doze — отдельные источники пробуждения сторожа. На Xiaomi таймеры во сне
+     * могут задерживаться, поэтому после разблокировки проверяем сервер немедленно. */
+    private fun registerDeviceStateMonitor() {
+        if (deviceStateRegistered) return
+        val pm = getSystemService(PowerManager::class.java)
+        screenInteractive = try { pm.isInteractive } catch (_: Exception) { true }
+        deviceIdle = try { Build.VERSION.SDK_INT >= 23 && pm.isDeviceIdleMode } catch (_: Exception) { false }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenInteractive = false
+                        AppLog.net("экран выключен · interactive=false · doze=$deviceIdle")
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenInteractive = true
+                        AppLog.net("экран включён · interactive=true · doze=$deviceIdle")
+                        requestWakeRecovery("экран включён")
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        screenInteractive = true
+                        AppLog.net("устройство разблокировано · doze=$deviceIdle")
+                        requestWakeRecovery("устройство разблокировано")
+                    }
+                    PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                        val idle = try { Build.VERSION.SDK_INT >= 23 && pm.isDeviceIdleMode } catch (_: Exception) { false }
+                        if (idle != deviceIdle) AppLog.net(if (idle) "система вошла в Doze" else "система вышла из Doze")
+                        deviceIdle = idle
+                        if (!idle) requestWakeRecovery("выход из Doze")
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(receiver, filter)
+            deviceStateReceiver = receiver
+            deviceStateRegistered = true
+            AppLog.net("монитор состояния устройства включён · экран=$screenInteractive · doze=$deviceIdle · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.SDK_INT}")
+        } catch (e: Exception) {
+            AppLog.err("не удалось зарегистрировать монитор экрана/Doze", e)
+        }
+    }
+
+    private fun requestWakeRecovery(reason: String) {
+        if (!isRunning) return
+        wakeRecoveryPending = true
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            val lock = recoveryWakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:FastVpnRecovery").also {
+                it.setReferenceCounted(false)
+                recoveryWakeLock = it
+            }
+            if (!lock.isHeld) lock.acquire(8_000L)
+        } catch (e: Exception) {
+            AppLog.err("не удалось кратко удержать CPU для проверки после пробуждения", e)
+        }
+        AppLog.net("запрошена немедленная проверка VPN после события устройства: $reason")
+        healthWake.drainPermits()
+        healthWake.release()
+        try { Connector.onDeviceInteractive(applicationContext, reason) } catch (e: Exception) {
+            AppLog.err("передача события пробуждения сторожу", e)
+        }
+    }
+
+    private fun unregisterDeviceStateMonitor() {
+        val receiver = deviceStateReceiver ?: return
+        try { unregisterReceiver(receiver) } catch (_: Exception) {}
+        deviceStateReceiver = null
+        deviceStateRegistered = false
+        try { recoveryWakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        recoveryWakeLock = null
     }
 
     private fun startForegroundCompat() {
@@ -247,12 +331,17 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 } catch (_: InterruptedException) { break }
                 if (!isRunning) break
                 val networkChanged = networkChangedAt != observedNetworkChange
+                val wakeTriggered = wakeRecoveryPending
+                if (wakeTriggered) wakeRecoveryPending = false
                 if (networkChanged) {
                     observedNetworkChange = networkChangedAt
                     // Даём Android и оператору несколько секунд завершить DHCP/DNS-переход.
                     try { Thread.sleep(3500) } catch (_: InterruptedException) { break }
+                } else if (wakeTriggered) {
+                    // После разблокировки короткая стабилизация, но не полный 30-секундный интервал.
+                    try { Thread.sleep(800) } catch (_: InterruptedException) { break }
                 }
-                if (!isRunning || System.currentTimeMillis() - upAt < 30_000L || switching) continue
+                if (!isRunning || (!wakeTriggered && System.currentTimeMillis() - upAt < 30_000L) || switching) continue
                 val tag = AppSettings.selectedTag
                 if (tag.isBlank()) continue
                 if (tag != failedTag) { failed = 0; failedTag = tag }
@@ -264,6 +353,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
                     continue
                 }
                 val alive = try { ServerTester.alive(tag) } catch (_: Exception) { false }
+                AppLog.net("проверка после события: причина=" + (if (wakeTriggered) "пробуждение/Doze" else if (networkChanged) "смена сети" else "плановая") + " · экран=$screenInteractive · doze=$deviceIdle · интернет=$internet · сервер=$tag")
                 if (alive) {
                     if (failed > 0) AppLog.srv("сервер «" + AppLog.name(applicationContext, tag) + "» снова отвечает")
                     failed = 0
@@ -271,9 +361,10 @@ class BoxVpnService : VpnService(), PlatformInterface {
                 }
                 failed++
                 AppLog.srv("проверка сервера «" + AppLog.name(applicationContext, tag) + "»: нет ответа (" + failed + "/2)")
-                if (failed >= 2 && System.currentTimeMillis() >= retryAfter && !switching) {
+                if ((wakeTriggered || failed >= 2) && System.currentTimeMillis() >= retryAfter && !switching) {
                     failed = 0
                     retryAfter = System.currentTimeMillis() + 90_000L
+                    AppLog.srv(if (wakeTriggered) "после пробуждения подтверждён отказ сервера — переключаю без второго ожидания" else "два отказа подряд — запускаю автовосстановление")
                     switchServer(automatic = true)
                 }
             }
@@ -318,6 +409,12 @@ class BoxVpnService : VpnService(), PlatformInterface {
     @Volatile private var healthMonitor: Thread? = null
     private val healthWake = Semaphore(0)
     @Volatile private var networkChangedAt = 0L
+    @Volatile private var deviceStateReceiver: BroadcastReceiver? = null
+    @Volatile private var deviceStateRegistered = false
+    @Volatile private var wakeRecoveryPending = false
+    @Volatile private var screenInteractive = true
+    @Volatile private var deviceIdle = false
+    @Volatile private var recoveryWakeLock: PowerManager.WakeLock? = null
     @Volatile private var tickerGeneration = 0
 
     /** Будит проверку здоровья сразу после смены сети, не ожидая полного интервала сторожа. */
@@ -635,6 +732,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
     }
 
     override fun onDestroy() {
+        unregisterDeviceStateMonitor()
         synchronized(startLock) {
             stopRequested = true
             runGeneration.incrementAndGet()
