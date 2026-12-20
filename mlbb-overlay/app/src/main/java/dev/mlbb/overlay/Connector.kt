@@ -644,9 +644,15 @@ object Connector {
                 }
                 val sel = AppSettings.selectedTag
                 // Один медленный ответ — ещё не провал: переспрашиваем с запасом
-                val ms = ServerTester.delayMs(sel) ?: run {
+                val delay = ServerTester.delayMs(sel) ?: run {
                     try { Thread.sleep(2000) } catch (_: InterruptedException) { return@Thread }
                     ServerTester.delayMs(sel, 6000)
+                }
+                // /delay может отвечать, даже когда рабочий путь клиента уже сломан.
+                // Сторож подтверждает интернет через локальный SOCKS-вход, прежде чем считать узел живым.
+                val ms = if (delay != null && ServerTester.verifyRoute(ctx, sel)) delay else {
+                    if (delay != null) AppLog.conn("сторож: «${nodeName(ctx, sel)}» отвечает на delay, но SOCKS-маршрут не работает")
+                    null
                 }
                 if (ms != null) {
                     fails = 0
