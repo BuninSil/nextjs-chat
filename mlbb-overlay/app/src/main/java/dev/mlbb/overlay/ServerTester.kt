@@ -268,9 +268,26 @@ object ServerTester {
         // Скорость — только фильтр явно непригодного канала, а не множитель,
         // способный перебить большую разницу в задержке и удерживать старый сервер.
         val aboveFloor = selectable.filter { speed[it]?.let { mb -> mb >= 3.0 } ?: true }.ifEmpty { selectable }
-        val best = aboveFloor.minWithOrNull(
+        var best = aboveFloor.minWithOrNull(
             compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) }
         ) ?: return pickWorking(ctx, ranked)
+        // Даже после /delay проверяем маршрут через тот же локальный SOCKS-вход.
+        // Если лучший кандидат отвечает только на API-проверку, пробуем следующий, а не включаем его.
+        if (!verifyRoute(ctx, best)) {
+            results.put(best, null)
+            nodeOf[best]?.let { Autopilot.record(ctx, it, ok = false) }
+            val fallback = aboveFloor
+                .filter { it != best }
+                .sortedWith(compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) })
+                .firstOrNull { verifyRoute(ctx, it) }
+            if (fallback == null) {
+                probe(p, current)
+                AppLog.srv("подбор: лучший кандидат не прошёл проверку SOCKS, повторяю поиск рабочего маршрута")
+                return pickWorking(ctx, ranked)
+            }
+            AppLog.srv("подбор: «${AppLog.name(ctx, best)}» не прошёл проверку SOCKS, беру «${AppLog.name(ctx, fallback)}»")
+            best = fallback
+        }
         fun mb(t: String) = speed[t]?.let { String.format(java.util.Locale.US, "%.0f Мбит/с", it) } ?: "—"
         // Автопереключение: новый узел должен быть быстрее минимум на 20%.
         val currentScore = latencyScore(current)
