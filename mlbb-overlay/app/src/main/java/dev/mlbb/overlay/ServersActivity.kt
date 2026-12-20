@@ -148,6 +148,8 @@ class ServersActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         handler.post(refresher)
+        // Каждый вход на вкладку обновляет все пинги подписки автоматически.
+        retest()
     }
 
     override fun onPause() {
@@ -156,13 +158,14 @@ class ServersActivity : AppCompatActivity() {
     }
 
     private fun retest() {
-        if (ServerTester.testing) return
+        if (ServerTester.testing || taskRunning) return
         // Чужой VPN (Karing, Happ…) не пускает приложение к серверам напрямую — пинг не пройдёт ни у одного
         if (ServerTester.otherVpnActive(applicationContext)) {
             AppLog.srv("пинг: включён другой VPN — замер не запускаю")
             Toast.makeText(this, "Включён другой VPN — выключи его, и пинг заработает", Toast.LENGTH_LONG).show()
             return
         }
+        header.text = "Обновляю пинги всех серверов…"
         Thread {
             val ranked = ServerTester.measure(applicationContext) { done, total ->
                 runOnUiThread { header.text = "Проверено $done из $total…" }
@@ -175,7 +178,7 @@ class ServersActivity : AppCompatActivity() {
             // а не первый живой сервер в историческом порядке Autopilot.
             // В игровом режиме не переключаемся посреди матча.
             if (AppSettings.autoSelect && BoxVpnService.isRunning && !AppSettings.gameMode && ranked.isNotEmpty()) {
-                ServerTester.pickFastest(applicationContext, ranked, candidates = 8, firstWins = true)
+                ServerTester.pickFastest(applicationContext, ranked, candidates = Int.MAX_VALUE, firstWins = true)
                 ServerTester.markRanked(applicationContext)
             }
             runOnUiThread { header.text = "" }
@@ -270,7 +273,7 @@ class ServersActivity : AppCompatActivity() {
         withVpn("Ищу самый быстрый", onStop = {}) { say ->
             say("Меряю пинг до серверов…")
             val ranked = ServerTester.measure(applicationContext) { done, total -> say("Пинг: $done из $total") }
-            val best = ServerTester.pickFastest(applicationContext, ranked, 6) { done, total ->
+            val best = ServerTester.pickFastest(applicationContext, ranked, Int.MAX_VALUE) { done, total ->
                 say("Скорость: сервер $done из $total")
             }
             val n = Subscription.usable(applicationContext).firstOrNull { it.tag == best }

@@ -562,7 +562,7 @@ class BoxVpnService : VpnService(), PlatformInterface {
             }
 
             val secret = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-            val p = BoxConfig.Ports(freePort(), secret, freePort())
+            val p = BoxConfig.Ports(freePort(), secret, freePort(), freePort())
             // Выбранный сервер должен попасть в конфиг (XHTTP без Xray туда не попадает)
             val usable = nodes.filter { it.xrayLink == null || it.tag in xrayPorts }
             if (usable.isEmpty() && !bypass) throw RuntimeException("Нет серверов, которые поддерживает это устройство")

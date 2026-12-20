@@ -156,7 +156,7 @@ object Connector {
                 // Автопилот: в этой сети есть проверенный лидер — сразу к нему, без перебора
                 val lead = if (game) null else Autopilot.leader(ctx,
                     Subscription.usable(ctx).filter { !ServerTester.isSeparator(it) && !ServerTester.exitsRussia(it) && it.tag != tag })
-                if (lead != null && ServerTester.alive(lead.tag) && ServerTester.verifyRoute(ctx, lead.tag)) {
+                if (lead != null && ServerTester.healthy(ctx, lead.tag)) {
                     AppLog.conn("автопилот: сразу «${Ui.cleanName(lead)}» — лучший в ${Autopilot.networkLabel(ctx)} по опыту")
                     ServerTester.use(ctx, lead.tag)
                     Autopilot.record(ctx, lead, ok = true)
@@ -167,7 +167,7 @@ object Connector {
                     // Сервер не отвечает (или в игре выход не в России) — сначала любой рабочий
                     rank(ctx, game) {
                         val selected = AppSettings.selectedTag
-                        val works = ServerTester.alive(selected) && ServerTester.verifyRoute(ctx, selected)
+                        val works = ServerTester.healthy(ctx, selected)
                         onReady(if (works) current() else "Не удалось найти сервер с рабочим интернетом. Проверь подписку или сеть")
                     }
                 }
@@ -289,7 +289,7 @@ object Connector {
             // Рабочий сервер уже выбран — сообщаем сразу, не дожидаясь замера скорости
             val name = nodeName(ctx, AppSettings.selectedTag)
             switched = AppSettings.selectedTag != XrayCore.BYPASS && name.isNotEmpty() &&
-                ServerTester.alive(AppSettings.selectedTag) && ServerTester.verifyRoute(ctx, AppSettings.selectedTag)
+                ServerTester.healthy(ctx, AppSettings.selectedTag)
             if (switched) {
                 onReady("Обход не работает — переключился на «$name»")
                 notifyBypass(ctx, "Обход блокировок сейчас не работает",
@@ -347,7 +347,7 @@ object Connector {
             // После подключения/обновления проверяем всю подписку, а не только исторических лидеров.
             val ranked = ServerTester.measure(ctx) { _, _ -> }
             if (ranked.isEmpty() || !BoxVpnService.isRunning) return
-            ServerTester.pickFastest(ctx, ranked, candidates = 8, firstWins = true)
+            ServerTester.pickFastest(ctx, ranked, candidates = Int.MAX_VALUE, firstWins = true)
             if (BoxVpnService.isRunning) ServerTester.markRanked(ctx)
         } finally {
             rankingInProgress.set(false)
@@ -373,7 +373,7 @@ object Connector {
             val quick = Autopilot.order(ctx, byTag.keys.toList(), byTag) { ServerTester.results[it]?.medianMs }
             busyText = "Проверяю сервер…"
             if (quick.isNotEmpty()) ServerTester.pickWorking(ctx, quick)
-            if ((!ServerTester.alive(AppSettings.selectedTag) || !ServerTester.verifyRoute(ctx, AppSettings.selectedTag)) &&
+            if ((!ServerTester.healthy(ctx, AppSettings.selectedTag)) &&
                 AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)) {
                 busyText = "Серверы не отвечают — пробую резервные…"; Widget.update(ctx)
                 AppLog.conn("основной сервер не прошёл проверку рабочего маршрута — проверяю резервные")
@@ -451,14 +451,14 @@ object Connector {
         Subscription.usable(ctx).firstOrNull { it.tag == tag }?.let { Autopilot.record(ctx, it, ok = true) }
         Widget.update(ctx)
         // Звонки и игры шли через упавший? — пусть идут через новый, пока подбор не найдёт лучший
-        ServerTester.lowTag?.let { low -> if (ServerTester.delayMs(low) == null) { ServerTester.lowTag = null; ServerTester.applyAbroad(ctx) } }
+        ServerTester.lowTag?.let { low -> if (!ServerTester.healthy(ctx, low)) { ServerTester.lowTag = null; ServerTester.applyAbroad(ctx) } }
         rerankSoon = true
     }
 
     /** Сервер для звонков и игр жив? Нет — звонки через выбранный, пока подбор не найдёт другой. */
     private fun checkLowPing(ctx: Context) {
         val low = ServerTester.lowTag ?: return
-        if (low == AppSettings.selectedTag || ServerTester.delayMs(low) != null) return
+        if (low == AppSettings.selectedTag || ServerTester.healthy(ctx, low)) return
         AppLog.conn("сторож: сервер для звонков и игр «${nodeName(ctx, low)}» не отвечает — звонки через выбранный")
         ServerTester.lowTag = null
         ServerTester.applyAbroad(ctx)
@@ -544,7 +544,7 @@ object Connector {
                     // Если выбранный сервер на ней уже не отвечает, а интернет есть — подбираем сразу,
                     // не дожидаясь плановой проверки (раньше 2 минуты висели сплошные refused).
                     if (AppSettings.autoSelect && AppSettings.selectedTag != XrayCore.BYPASS &&
-                        !ServerTester.alive(AppSettings.selectedTag) && ServerTester.internetUp(ctx)
+                        !ServerTester.healthy(ctx, AppSettings.selectedTag) && ServerTester.internetUp(ctx)
                     ) {
                         AppLog.conn("сторож: на новой сети «${nodeName(ctx, AppSettings.selectedTag)}» не отвечает — подбираю сразу")
                         lastRank = 0L
@@ -563,7 +563,7 @@ object Connector {
                         // Гибрид: жив ли сервер, через который идут Telegram и прочее. Два провала — другой
                         val abroad = ClashApi.now(p.api, p.secret, "abroad")
                         if (abroad == null || abroad == XrayCore.BYPASS) continue
-                        if (ServerTester.alive(abroad)) {
+                        if (ServerTester.healthy(ctx, abroad)) {
                             abroadFails = 0
                             if (System.currentTimeMillis() - okRecordedAt > 10 * 60_000L) {
                                 okRecordedAt = System.currentTimeMillis()
@@ -637,7 +637,7 @@ object Connector {
                             .associateBy { it.tag }
                         val ranked = Autopilot.order(ctx, byTag.keys.toList(), byTag) { ServerTester.results[it]?.medianMs }
                         if (ranked.isNotEmpty() && BoxVpnService.isRunning) {
-                            ServerTester.pickFastest(ctx, ranked, candidates = 8)
+                            ServerTester.pickFastest(ctx, ranked, candidates = Int.MAX_VALUE)
                             ServerTester.markRanked(ctx)
                             if (AppSettings.selectedTag != before) {
                                 AppLog.conn("плановая проверка: переключил на «${nodeName(ctx, AppSettings.selectedTag)}»")
@@ -710,7 +710,7 @@ object Connector {
                                 .filterNot { ServerTester.isSeparator(it) || Subscription.isReserve(it) || ServerTester.exitsRussia(it) || it.tag == sel }
                             val order = Autopilot.order(ctx, foreign.map { it.tag }, foreign.associateBy { it.tag }) { ServerTester.results[it]?.medianMs }
                             val cands = (listOfNotNull(ServerTester.standby.takeIf { it != sel }) + order).distinct().take(3)
-                            val cd = cands.associateWith { ServerTester.delayMs(it) }  // по одному свежему замеру
+                            val cd = cands.associateWith { if (ServerTester.healthy(ctx, it)) ServerTester.delayMs(it) else null }  // delay только после проверки маршрута
                             val bestEntry = cd.entries.filter { it.value != null }.minByOrNull { it.value!! }
                             val bestTag = bestEntry?.key
                             val bestMs = bestEntry?.value ?: Int.MAX_VALUE
@@ -784,7 +784,7 @@ object Connector {
                         lastRank = minOf(lastRank, System.currentTimeMillis() - RERANK_MS + 2 * 60_000L)
                     }
                     // Ни один сервер подписки не ожил, а резерв включён — крайний вариант
-                    if (BoxVpnService.isRunning && !ServerTester.alive(AppSettings.selectedTag) &&
+                    if (BoxVpnService.isRunning && !ServerTester.healthy(ctx, AppSettings.selectedTag) &&
                         AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)
                     ) {
                         busyText = "Серверы не отвечают — пробую резервные…"

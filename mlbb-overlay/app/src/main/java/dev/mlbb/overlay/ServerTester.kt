@@ -64,14 +64,20 @@ object ServerTester {
         results.clear()
     }
 
+    /** Сериализация изменений proxy/probe и отдельная блокировка изолированного route-check. */
+    private val selectorLock = Any()
+    private val routeCheckLock = Any()
+
     /** Проверяемый сервер — только для замеров приложения, трафик пользователя не трогаем. */
-    fun probe(p: BoxConfig.Ports, tag: String) = ClashApi.select(p.api, p.secret, "probe", tag)
+    fun probe(p: BoxConfig.Ports, tag: String): Boolean = synchronized(selectorLock) {
+        ClashApi.select(p.api, p.secret, "probe", tag)
+    }
 
     /** Сервер для всего трафика (и для замеров — тоже он). */
-    fun selectMain(p: BoxConfig.Ports, tag: String): Boolean {
+    fun selectMain(p: BoxConfig.Ports, tag: String): Boolean = synchronized(selectorLock) {
         val ok = ClashApi.select(p.api, p.secret, "proxy", tag)
         ClashApi.select(p.api, p.secret, "probe", tag)
-        return ok
+        ok
     }
 
     /** Звонки, игры и прочий UDP — через этот сервер (самый низкий пинг из рабочих); null — как «abroad» */
@@ -103,9 +109,12 @@ object ServerTester {
             connection = java.net.URL(url).openConnection(proxy) as java.net.HttpURLConnection
             connection.connectTimeout = 2500
             connection.readTimeout = 2500
-            connection.instanceFollowRedirects = true
+            // Редиректы и любые 200-ответы могут быть captive portal оператора.
+            // Для generate_204 принимаем только настоящий пустой HTTP 204.
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Connection", "close")
-            connection.responseCode in 200..299
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            connection.responseCode == 204
         } catch (_: Exception) {
             false
         } finally {
@@ -113,21 +122,33 @@ object ServerTester {
         }
     }
 
-    /** Проверяет конкретный сервер через локальный SOCKS-вход, не меняя основной proxy selector. */
-    fun verifyRoute(ctx: Context, tag: String): Boolean {
-        val p = BoxVpnService.ports ?: return false
-        val previous = ClashApi.now(p.api, p.secret, "probe")
-        if (!probe(p, tag)) {
-            AppLog.srv("проверка маршрута: не удалось выбрать «${AppLog.name(ctx, tag)}» в probe")
-            return false
+    /**
+     * Проверяет конкретный outbound через локальный SOCKS-вход. Проверка и временное переключение
+     * probe выполняются атомарно относительно остальных замеров; основной proxy пользователя не трогаем.
+     */
+    fun verifyRoute(ctx: Context, tag: String): Boolean = synchronized(routeCheckLock) {
+        val p = BoxVpnService.ports ?: return@synchronized false
+        val previous = ClashApi.now(p.api, p.secret, "route-check")
+            ?: AppSettings.selectedTag.takeIf { it.isNotBlank() }
+            ?: return@synchronized false
+        if (!ClashApi.select(p.api, p.secret, "route-check", tag)) {
+            AppLog.srv("проверка маршрута: не удалось выбрать «${AppLog.name(ctx, tag)}» в изолированном route-check")
+            return@synchronized false
         }
-        return try {
-            val ok = ROUTE_CHECK_URLS.any { mixedHttpCheck(p.mixed, it) }
-            AppLog.srv("проверка маршрута «${AppLog.name(ctx, tag)}» через локальный SOCKS: ${if (ok) "интернет проходит" else "HTTP(S) не проходит"}")
+        try {
+            val ok = ROUTE_CHECK_URLS.any { mixedHttpCheck(p.routeCheck, it) }
+            AppLog.srv("проверка маршрута «${AppLog.name(ctx, tag)}» через отдельный SOCKS route-check: ${if (ok) "HTTP 204 получен" else "нет корректного HTTP 204"}")
             ok
         } finally {
-            if (previous != null && previous != tag) probe(p, previous)
+            if (previous != tag) ClashApi.select(p.api, p.secret, "route-check", previous)
         }
+    }
+
+    /** Полная проверка кандидата: Clash delay плюс реальный HTTP 204 через локальный SOCKS. */
+    fun healthy(ctx: Context, tag: String, timeoutMs: Int = 3000): Boolean {
+        val p = BoxVpnService.ports ?: return false
+        if (ClashApi.delay(p.api, p.secret, tag, CHECK_URL, timeoutMs) == null) return false
+        return verifyRoute(ctx, tag)
     }
 
     /**
@@ -157,12 +178,12 @@ object ServerTester {
         val byTag = Subscription.usable(ctx).filterNot { isSeparator(it) }.associateBy { it.tag }
         val selNode = byTag[sel]
         val ranked = results.ranked().ifEmpty { byTag.keys.toList() }
-        for (t in ranked.take(8)) {
+        for (t in (ranked + byTag.keys).distinct()) {
             if (t == sel) continue
             val n = byTag[t] ?: continue
             if (sameHost(n, selNode)) continue // тот же хост, что и текущий — не запасной
             if (!AppSettings.gameMode && exitsRussia(n)) continue
-            if (delayMs(t) == null) { results.put(t, null); continue }
+            if (!healthy(ctx, t)) { results.put(t, null); continue }
             if (standby != t) AppLog.srv("запасной сервер: «${Ui.cleanName(n)}»")
             standby = t
             return
@@ -179,7 +200,8 @@ object ServerTester {
         val p = BoxVpnService.ports ?: return
         val byTag = Subscription.usable(ctx).associateBy { it.tag }
         val best = alive.filter { t -> byTag[t]?.let { !exitsRussia(it) && it.xrayLink == null } == true }
-            .minByOrNull { results[it]?.medianMs ?: Int.MAX_VALUE } ?: return
+            .sortedBy { results[it]?.medianMs ?: Int.MAX_VALUE }
+            .firstOrNull { healthy(ctx, it) } ?: return
         if (ClashApi.select(p.api, p.secret, "lowping", best)) {
             if (lowTag != best) AppLog.srv("звонки и игры: через «${AppLog.name(ctx, best)}» — самый низкий пинг (${results[best]?.medianMs} ms)")
             lowTag = best
@@ -207,7 +229,7 @@ object ServerTester {
      * выбор идёт по задержке: раньше выбирали по скорости, а она упиралась в потолок канала и все
      * серверы казались одинаковыми.
      */
-    fun pickFastest(ctx: Context, ranked: List<String>, candidates: Int = 6, firstWins: Boolean = false, progress: (Int, Int) -> Unit = { _, _ -> }): String? {
+    fun pickFastest(ctx: Context, ranked: List<String>, candidates: Int = Int.MAX_VALUE, firstWins: Boolean = false, progress: (Int, Int) -> Unit = { _, _ -> }): String? {
         val p = BoxVpnService.ports ?: return null
         val current = AppSettings.selectedTag
         val nodeOf = Subscription.usable(ctx).associateBy { it.tag }
@@ -239,7 +261,7 @@ object ServerTester {
         val alive = delay.keys
         // Запасной и сервер для звонков/игр — из живых, по задержке
         pickLowPing(ctx, alive)
-        ranked.firstOrNull { t -> t != current && t in alive && nodeOf[t]?.let { !exitsRussia(it) && !sameHost(it, nodeOf[current]) } == true }?.let {
+        ranked.firstOrNull { t -> t != current && t in alive && nodeOf[t]?.let { !exitsRussia(it) && !sameHost(it, nodeOf[current]) } == true && healthy(ctx, t) }?.let {
             if (it != standby) AppLog.srv("запасной сервер: «${AppLog.name(ctx, it)}» (${delay[it]} мс)")
             standby = it
         }
@@ -537,78 +559,68 @@ object ServerTester {
      * Нужен запущенный VPN: идёт по списку от лучшего и берёт первый сервер,
      * через который реально проходит запрос. Мёртвые помечает ✖.
      */
-    fun pickWorking(ctx: Context, ranked: List<String>, maxTries: Int = 8): String? {
+    fun pickWorking(ctx: Context, ranked: List<String>, maxTries: Int = Int.MAX_VALUE): String? {
         val p = BoxVpnService.ports ?: return null
         val game = AppSettings.gameMode
         loadExits(ctx)
+        val nodes = Subscription.usable(ctx)
+            .filterNot { isSeparator(it) || Subscription.isReserve(it) }
+        val nodeOf = nodes.associateBy { it.tag }
+        // Не ограничиваемся первыми 8/20 тегами: сортировка по истории может поставить
+        // единственный рабочий узел далеко в хвосте подписки.
+        val order = (ranked + nodes.map { it.tag }).distinct().filter { it in nodeOf }
+        val live = ConcurrentHashMap.newKeySet<String>()
+        val pool = Executors.newFixedThreadPool(order.size.coerceIn(1, 12))
+        for (tag in order) pool.execute {
+            if (delayMs(tag, 3000) != null) live.add(tag)
+        }
+        pool.shutdown()
+        if (!pool.awaitTermination(15, TimeUnit.SECONDS)) {
+            pool.shutdownNow()
+            AppLog.srv("подбор: проверка delay не завершилась за 15 секунд; использую уже полученные ответы")
+        }
+
         var fallback: String? = null
         var chosen: String? = null
-        // Игровой режим: нужен выход в России — иначе игра считает, что ты за границей,
-        // и кидает на зарубежный сервер. Проверяем до 20 кандидатов, обычный режим — до первого рабочего.
-        val limit = if (game) 20 else maxTries
-        val order = ranked.take(limit)
-        // Обычный режим: живы ли кандидаты — проверяем все разом (через проверку пинга, без переключения
-        // трафика), а не по очереди с перебором. Раньше каждый сервер отнимал до 4 секунд, набегало до минуты.
-        if (!game) {
-            val live = ConcurrentHashMap.newKeySet<String>()
-            val pool = Executors.newFixedThreadPool(order.size.coerceIn(1, 12))
-            for (tag in order) pool.execute { if (delayMs(tag, 3000) != null) live.add(tag) }
-            pool.shutdown(); pool.awaitTermination(5, TimeUnit.SECONDS)
-            val nodeOf = Subscription.usable(ctx).associateBy { it.tag }
-            // Delay API — только предварительный фильтр. Перед выбором проверяем реальный
-            // путь через локальный SOCKS-вход, иначе можно выбрать узел с красивым пингом без интернета.
-            for (tag in order) {
-                if (tag !in live) {
-                    results.put(tag, null)
-                    nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
-                    continue
-                }
-                if (verifyRoute(ctx, tag)) {
-                    chosen = tag
-                    nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = true) }
-                    break
-                }
+        for (tag in order) {
+            if (tag !in live) {
                 results.put(tag, null)
                 nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
-                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» отвечает на delay, но рабочий маршрут не проходит — следующий")
-            }
-            AppLog.srv(chosen?.let { "подбор: «${AppLog.name(ctx, it)}» — проверен через SOCKS (живых по delay ${live.size} из ${order.size})" } ?: "подбор: рабочих маршрутов не нашлось (delay ответил у ${live.size})")
-        }
-        for (tag in if (game) order else emptyList()) {
-            val node = Subscription.usable(ctx).firstOrNull { it.tag == tag }
-            if (!verifyRoute(ctx, tag)) {
-                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — рабочий маршрут через SOCKS не проходит, пропускаю")
-                results.put(tag, null)
-                node?.let { Autopilot.record(ctx, it, ok = false) }
                 continue
             }
-            AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — маршрут работает")
-            node?.let { Autopilot.record(ctx, it, ok = true) }
-            if (!game) { chosen = tag; break }
-            if (fallback == null) fallback = tag
-            // verifyRoute восстанавливает прежний probe selector; для определения страны
-            // выхода явно направляем mixed-запрос через проверяемый сервер.
-            val loc = exitCountry[tag] ?: run {
-                probe(p, tag)
-                traceExit(p.mixed)?.also { exitCountry[tag] = it }
+            if (!verifyRoute(ctx, tag)) {
+                results.put(tag, null)
+                nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
+                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» отвечает на delay, но SOCKS не получил HTTP 204 — следующий")
+                continue
             }
+            nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = true) }
+            if (!game) {
+                chosen = tag
+                break
+            }
+            if (fallback == null) fallback = tag
+            // Страну проверяем под тем же selectorLock, чтобы параллельный probe-тест
+            // не успел переключить outbound между выбором узла и запросом Cloudflare.
+            val loc = exitCountry[tag] ?: synchronized(selectorLock) {
+                if (probe(p, tag)) traceExit(p.mixed) else null
+            }?.also { exitCountry[tag] = it }
             AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — выход ${loc ?: "не определён"}")
             if (loc == "RU") { chosen = tag; break }
         }
         saveExits(ctx)
         val best = chosen ?: fallback ?: run {
-            AppLog.srv("подбор: рабочих серверов не нашлось")
+            AppLog.srv("подбор: рабочих маршрутов не нашлось (delay ответил у ${live.size} из ${order.size})")
             probe(p, AppSettings.selectedTag)
             return null
         }
         AppLog.srv("подбор: выбран «${AppLog.name(ctx, best)}»" + if (game && chosen == null) " (запасной — с выходом в России не нашлось)" else "")
         if (!selectMain(p, best)) {
-            AppLog.srv("подбор: не удалось применить «${AppLog.name(ctx, best)}» в основной proxy selector")
+            AppLog.srv("подбор: не удалось применить «${AppLog.name(ctx, best)}» в основном proxy selector")
             return null
         }
         AppSettings.selectedTag = best
         AppSettings.save(ctx)
-        // Сервер для звонков мог и упасть — пока через новый, самый низкий пинг найдёт подбор по скорости
         lowTag = null
         if (standby == best) standby = null
         applyAbroad(ctx)
@@ -861,7 +873,7 @@ object ServerTester {
             // Сначала проверяем кандидата через группу probe, не меняя основной маршрут.
             // Иначе при отказе всех следующих серверов можно было оставить пользователя
             // подключённым к последнему мёртвому кандидату.
-            if (BoxVpnService.ports != null && !alive(n.tag)) {
+            if (BoxVpnService.ports != null && !healthy(ctx, n.tag)) {
                 AppLog.srv("«${AppLog.name(ctx, n.tag)}» не отвечает — следующий")
                 continue
             }
@@ -945,10 +957,10 @@ object ServerTester {
         if (AppSettings.gameMode) return
         val p = BoxVpnService.ports ?: return
         val cur = ClashApi.now(p.api, p.secret, "abroad") ?: return
-        if (cur == AppSettings.selectedTag || delayMs(cur) != null) return // жив или это сам выбранный сервер
+        if (healthy(ctx, cur)) return
         val byTag = Subscription.usable(ctx).filterNot { isSeparator(it) }.associateBy { it.tag }
         val repl = (results.ranked() + byTag.keys).distinct().firstOrNull { t ->
-            t != cur && byTag[t]?.let { !exitsRussia(it) } == true && delayMs(t) != null
+            t != cur && byTag[t]?.let { !exitsRussia(it) } == true && healthy(ctx, t)
         } ?: return
         ClashApi.select(p.api, p.secret, "abroad", repl)
         if (ClashApi.now(p.api, p.secret, "tg") != "direct") ClashApi.select(p.api, p.secret, "tg", repl)
@@ -966,10 +978,10 @@ object ServerTester {
         if (nodes.isEmpty()) return
         val ranked = measure(ctx) { _, _ -> }
         val byTag = nodes.associateBy { it.tag }
-        for (tag in ranked.take(10)) {
+        for (tag in (ranked + byTag.keys).distinct()) {
             val n = byTag[tag] ?: continue
             if (exitsRussia(n)) continue
-            val ok = ClashApi.delay(p.api, p.secret, tag, CHECK_URL, 4000) != null
+            val ok = healthy(ctx, tag, 4000)
             Autopilot.record(ctx, n, ok)
             if (!ok) { results.put(tag, null); continue }
             if (ClashApi.select(p.api, p.secret, "abroad", tag)) {

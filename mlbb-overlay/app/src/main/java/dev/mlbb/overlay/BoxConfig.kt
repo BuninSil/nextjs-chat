@@ -109,7 +109,7 @@ object BoxConfig {
         return dir.path
     }
 
-    data class Ports(val api: Int, val secret: String, val mixed: Int)
+    data class Ports(val api: Int, val secret: String, val mixed: Int, val routeCheck: Int)
 
     fun build(
         nodes: List<Subscription.Node>,
@@ -188,6 +188,13 @@ object BoxConfig {
                 .put("outbounds", tags).put("default", selected)
                 .put("interrupt_exist_connections", false)
         )
+        // Изолированный selector для проверки реального SOCKS-маршрута. Его переключение
+        // не затрагивает proxy (трафик пользователя) и probe (замеры скорости/страны выхода).
+        outbounds.put(
+            JSONObject().put("type", "selector").put("tag", "route-check")
+                .put("outbounds", tags).put("default", selected)
+                .put("interrupt_exist_connections", false)
+        )
         val abroadTag = abroad?.takeIf { a -> (0 until tags.length()).any { tags.getString(it) == a } }
         if (abroadTag != null) {
             outbounds.put(
@@ -249,6 +256,8 @@ object BoxConfig {
 
         val mixed = JSONObject().put("type", "mixed").put("tag", "mixed-in")
             .put("listen", "127.0.0.1").put("listen_port", ports.mixed)
+        val routeCheck = JSONObject().put("type", "mixed").put("tag", "route-check-in")
+            .put("listen", "127.0.0.1").put("listen_port", ports.routeCheck)
 
         val rules = JSONArray()
             .put(JSONObject().put("action", "sniff").put("timeout", "100ms"))
@@ -264,6 +273,7 @@ object BoxConfig {
         // Свои замеры приложения (скорость, «Мой IP», страна выхода) — через «probe»: это выбранный
         // сервер, а на время проверки — проверяемый
         rules.put(JSONObject().put("inbound", JSONArray().put("mixed-in")).put("outbound", "probe"))
+        rules.put(JSONObject().put("inbound", JSONArray().put("route-check-in")).put("outbound", "route-check"))
         val ruleSets = JSONArray()
         fun ruleSet(tag: String, file: String) {
             ruleSets.put(JSONObject().put("type", "local").put("tag", tag).put("format", "binary")
@@ -426,7 +436,7 @@ object BoxConfig {
         return JSONObject()
             .put("log", JSONObject().put("level", "info"))
             .put("dns", dns)
-            .put("inbounds", JSONArray().put(tun).put(mixed))
+            .put("inbounds", JSONArray().put(tun).put(mixed).put(routeCheck))
             .put("outbounds", outbounds)
             .put("route", JSONObject()
                 .put("rules", rules)
