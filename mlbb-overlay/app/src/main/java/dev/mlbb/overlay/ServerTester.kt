@@ -87,6 +87,51 @@ object ServerTester {
     }
 
     /**
+     * Проверяет не только outbound через Clash API, но и локальный SOCKS-вход, которым пользуются
+     * собственные проверки приложения. Вход mixed-in направляет запрос через selector probe.
+     * Это ловит случаи, когда /proxies/{tag}/delay отвечает, а рабочий путь клиента не проходит.
+     */
+    private val ROUTE_CHECK_URLS = listOf(
+        "https://www.gstatic.com/generate_204",
+        "https://cp.cloudflare.com/generate_204",
+        "https://www.cloudflare.com/cdn-cgi/trace"
+    )
+
+    private fun mixedHttpCheck(port: Int, url: String): Boolean {
+        var connection: java.net.HttpURLConnection? = null
+        return try {
+            val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+            connection = java.net.URL(url).openConnection(proxy) as java.net.HttpURLConnection
+            connection.connectTimeout = 3500
+            connection.readTimeout = 3500
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("Connection", "close")
+            connection.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { connection?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /** Проверяет конкретный сервер через локальный SOCKS-вход, не меняя основной proxy selector. */
+    fun verifyRoute(ctx: Context, tag: String): Boolean {
+        val p = BoxVpnService.ports ?: return false
+        val previous = ClashApi.now(p.api, p.secret, "probe")
+        if (!probe(p, tag)) {
+            AppLog.srv("проверка маршрута: не удалось выбрать «${AppLog.name(ctx, tag)}» в probe")
+            return false
+        }
+        return try {
+            val ok = ROUTE_CHECK_URLS.any { mixedHttpCheck(p.mixed, it) }
+            AppLog.srv("проверка маршрута «${AppLog.name(ctx, tag)}» через локальный SOCKS: ${if (ok) "интернет проходит" else "HTTP(S) не проходит"}")
+            ok
+        } finally {
+            if (previous != null && previous != tag) probe(p, previous)
+        }
+    }
+
+    /**
      * Честная задержка через туннель: несколько запросов к generate_204 ЧЕРЕЗ этот сервер (а не
      * TCP до фронта CDN — тот у всех ~30 мс и ничего не говорит). Возвращает медиану, разброс и
      * число потерь; null — сервер не ответил ни разу. Трафик пользователя не трогает (Clash API
@@ -488,24 +533,34 @@ object ServerTester {
             for (tag in order) pool.execute { if (delayMs(tag, 3000) != null) live.add(tag) }
             pool.shutdown(); pool.awaitTermination(5, TimeUnit.SECONDS)
             val nodeOf = Subscription.usable(ctx).associateBy { it.tag }
+            // Delay API — только предварительный фильтр. Перед выбором проверяем реальный
+            // путь через локальный SOCKS-вход, иначе можно выбрать узел с красивым пингом без интернета.
             for (tag in order) {
-                val ok = tag in live
-                if (!ok) results.put(tag, null)
-                nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = ok) }
-                if (ok && chosen == null) chosen = tag
+                if (tag !in live) {
+                    results.put(tag, null)
+                    nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
+                    continue
+                }
+                if (verifyRoute(ctx, tag)) {
+                    chosen = tag
+                    nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = true) }
+                    break
+                }
+                results.put(tag, null)
+                nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
+                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» отвечает на delay, но рабочий маршрут не проходит — следующий")
             }
-            AppLog.srv(chosen?.let { "подбор: «${AppLog.name(ctx, it)}» — работает (живых ${live.size} из ${order.size})" } ?: "подбор: рабочих серверов не нашлось")
+            AppLog.srv(chosen?.let { "подбор: «${AppLog.name(ctx, it)}» — проверен через SOCKS (живых по delay ${live.size} из ${order.size})" } ?: "подбор: рабочих маршрутов не нашлось (delay ответил у ${live.size})")
         }
         for (tag in if (game) order else emptyList()) {
-            if (!probe(p, tag)) { AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — не переключился"); continue }
             val node = Subscription.usable(ctx).firstOrNull { it.tag == tag }
-            if (ClashApi.delay(p.api, p.secret, tag, CHECK_URL, 4000) == null) {
-                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — трафик не идёт, пропускаю")
+            if (!verifyRoute(ctx, tag)) {
+                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — рабочий маршрут через SOCKS не проходит, пропускаю")
                 results.put(tag, null)
                 node?.let { Autopilot.record(ctx, it, ok = false) }
                 continue
             }
-            AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — работает")
+            AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — маршрут работает")
             node?.let { Autopilot.record(ctx, it, ok = true) }
             if (!game) { chosen = tag; break }
             if (fallback == null) fallback = tag
@@ -521,7 +576,10 @@ object ServerTester {
             return null
         }
         AppLog.srv("подбор: выбран «${AppLog.name(ctx, best)}»" + if (game && chosen == null) " (запасной — с выходом в России не нашлось)" else "")
-        selectMain(p, best)
+        if (!selectMain(p, best)) {
+            AppLog.srv("подбор: не удалось применить «${AppLog.name(ctx, best)}» в основной proxy selector")
+            return null
+        }
         AppSettings.selectedTag = best
         AppSettings.save(ctx)
         // Сервер для звонков мог и упасть — пока через новый, самый низкий пинг найдёт подбор по скорости
