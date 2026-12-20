@@ -564,8 +564,12 @@ object ServerTester {
             node?.let { Autopilot.record(ctx, it, ok = true) }
             if (!game) { chosen = tag; break }
             if (fallback == null) fallback = tag
-            // Страна выхода проверяется один раз и дальше берётся из памяти
-            val loc = exitCountry[tag] ?: traceExit(p.mixed)?.also { exitCountry[tag] = it }
+            // verifyRoute восстанавливает прежний probe selector; для определения страны
+            // выхода явно направляем mixed-запрос через проверяемый сервер.
+            val loc = exitCountry[tag] ?: run {
+                probe(p, tag)
+                traceExit(p.mixed)?.also { exitCountry[tag] = it }
+            }
             AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» — выход ${loc ?: "не определён"}")
             if (loc == "RU") { chosen = tag; break }
         }
