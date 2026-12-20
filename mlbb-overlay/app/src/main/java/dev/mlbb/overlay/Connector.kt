@@ -119,32 +119,35 @@ object Connector {
         busyText = "Проверяю сервер…"
         Widget.update(ctx)
         val alive = ServerTester.alive(tag)
-        val goodForGame = !game || (alive && ServerTester.exitOkForGame(ctx, tag))
+        val routeOk = alive && ServerTester.verifyRoute(ctx, tag)
+        val goodForGame = !game || (routeOk && ServerTester.exitOkForGame(ctx, tag))
         val stale = ServerTester.rankingStale(ctx)
-        AppLog.conn("проверка сервера «${nodeName(ctx, tag)}»: отвечает $alive" +
+        AppLog.conn("проверка сервера «${nodeName(ctx, tag)}»: delay отвечает $alive, рабочий маршрут $routeOk" +
             (if (game) ", выход в России $goodForGame" else "") + ", подбор устарел $stale")
         fun current() = "Сервер: ${nodeName(ctx, AppSettings.selectedTag)}"
 
         when {
             !AppSettings.autoSelect ->
                 // Сервер выбран вручную — не трогаем, только предупреждаем, если он не отвечает
-                onReady(if (alive) current() else "Выбранный сервер не отвечает — выбери другой в «Серверах» или включи автовыбор")
-            game && alive && goodForGame ->
+                onReady(if (routeOk) current() else if (alive)
+                    "Сервер отвечает, но интернет через него не проходит — выбери другой или включи автовыбор"
+                    else "Выбранный сервер не отвечает — выбери другой в «Серверах» или включи автовыбор")
+            game && routeOk && goodForGame ->
                 // Игровой режим: сервер выбирается один раз и дальше не меняется — иначе пинг скакал бы
                 onReady(current())
-            alive && !stale -> {
+            routeOk && !stale -> {
                 // Сервер свежий и живой — подключаемся к нему сразу, но не вслепую: в фоне сверяем
                 // с лучшими кандидатами по честной задержке и переключаемся, если кто-то стабильно быстрее
                 onReady(current())
                 if (!game && AppSettings.autoSelect) Thread { try { quickRefine(ctx) } catch (_: Exception) {} }.start()
             }
-            alive && goodForGame -> {
+            routeOk && goodForGame -> {
                 // Работает, но подбор устарел: пользуемся сразу, лучший ищем в фоне
                 onReady(null)
                 rank(ctx, game) {}
             }
             // (только обычный режим: в игровом сторожа нет, там подбор как раньше)
-            !game && !alive && !ServerTester.internetUp(ctx) -> {
+            !game && !routeOk && !ServerTester.internetUp(ctx) -> {
                 // Связи нет вообще — подбор ничего не даст (все «не ответят»). Сторож подберёт, когда сеть вернётся
                 AppLog.conn("интернета сейчас нет — подбор отложен до появления сети")
                 onReady("Нет интернета — подключусь к рабочему серверу, когда сеть появится")
@@ -153,7 +156,7 @@ object Connector {
                 // Автопилот: в этой сети есть проверенный лидер — сразу к нему, без перебора
                 val lead = if (game) null else Autopilot.leader(ctx,
                     Subscription.usable(ctx).filter { !ServerTester.isSeparator(it) && !ServerTester.exitsRussia(it) && it.tag != tag })
-                if (lead != null && ServerTester.alive(lead.tag)) {
+                if (lead != null && ServerTester.alive(lead.tag) && ServerTester.verifyRoute(ctx, lead.tag)) {
                     AppLog.conn("автопилот: сразу «${Ui.cleanName(lead)}» — лучший в ${Autopilot.networkLabel(ctx)} по опыту")
                     ServerTester.use(ctx, lead.tag)
                     Autopilot.record(ctx, lead, ok = true)
