@@ -267,26 +267,30 @@ object ServerTester {
         // Скорость — только фильтр явно непригодного канала, а не множитель,
         // способный перебить большую разницу в задержке и удерживать старый сервер.
         val aboveFloor = selectable.filter { speed[it]?.let { mb -> mb >= 3.0 } ?: true }.ifEmpty { selectable }
-        var best = aboveFloor.minWithOrNull(
-            compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) }
-        ) ?: return pickWorking(ctx, ranked)
-        // Даже после /delay проверяем маршрут через тот же локальный SOCKS-вход.
-        // Если лучший кандидат отвечает только на API-проверку, пробуем следующий, а не включаем его.
-        if (!verifyRoute(ctx, best)) {
-            results.put(best, null)
-            nodeOf[best]?.let { Autopilot.record(ctx, it, ok = false) }
-            val fallback = aboveFloor
-                .filter { it != best }
-                .sortedWith(compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) })
-                .firstOrNull { verifyRoute(ctx, it) }
-            if (fallback == null) {
+        // Не даём delay API маскировать сломанный маршрут и у текущего сервера тоже:
+        // если текущий не проходит SOCKS, его нельзя оставить из-за гистерезиса по пингу.
+        val verifiedRoutes = HashSet<String>()
+        fun routeVerified(tag: String): Boolean {
+            if (tag in verifiedRoutes) return true
+            val ok = verifyRoute(ctx, tag)
+            if (ok) {
+                verifiedRoutes.add(tag)
+            } else {
+                delay.remove(tag)
+                results.put(tag, null)
+                nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
+                AppLog.srv("подбор: «${AppLog.name(ctx, tag)}» отвечает на delay, но SOCKS-маршрут не работает")
+            }
+            return ok
+        }
+        if (current in alive) routeVerified(current)
+        val best = aboveFloor
+            .sortedWith(compareBy<String> { latencyScore(it) }.thenByDescending { reliability(it) })
+            .firstOrNull { routeVerified(it) } ?: run {
                 probe(p, current)
-                AppLog.srv("подбор: лучший кандидат не прошёл проверку SOCKS, повторяю поиск рабочего маршрута")
+                AppLog.srv("подбор: кандидаты отвечают на delay, но ни один не прошёл проверку SOCKS")
                 return pickWorking(ctx, ranked)
             }
-            AppLog.srv("подбор: «${AppLog.name(ctx, best)}» не прошёл проверку SOCKS, беру «${AppLog.name(ctx, fallback)}»")
-            best = fallback
-        }
         fun mb(t: String) = speed[t]?.let { String.format(java.util.Locale.US, "%.0f Мбит/с", it) } ?: "—"
         // Автопереключение: новый узел должен быть быстрее минимум на 20%.
         val currentScore = latencyScore(current)
@@ -307,7 +311,10 @@ object ServerTester {
                 return current
             }
         }
-        selectMain(p, best)
+        if (!selectMain(p, best)) {
+            AppLog.srv("подбор: не удалось применить «${AppLog.name(ctx, best)}» в основной proxy selector")
+            return current
+        }
         AppSettings.selectedTag = best
         AppSettings.save(ctx)
         switchCandidate = null; switchCount = 0
