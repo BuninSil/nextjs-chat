@@ -92,9 +92,8 @@ object ServerTester {
      * Это ловит случаи, когда /proxies/{tag}/delay отвечает, а рабочий путь клиента не проходит.
      */
     private val ROUTE_CHECK_URLS = listOf(
-        "https://www.gstatic.com/generate_204",
-        "https://cp.cloudflare.com/generate_204",
-        "https://www.cloudflare.com/cdn-cgi/trace"
+        CHECK_URL,
+        "https://cp.cloudflare.com/generate_204"
     )
 
     private fun mixedHttpCheck(port: Int, url: String): Boolean {
@@ -102,8 +101,8 @@ object ServerTester {
         return try {
             val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
             connection = java.net.URL(url).openConnection(proxy) as java.net.HttpURLConnection
-            connection.connectTimeout = 3500
-            connection.readTimeout = 3500
+            connection.connectTimeout = 2500
+            connection.readTimeout = 2500
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Connection", "close")
             connection.responseCode in 200..299
