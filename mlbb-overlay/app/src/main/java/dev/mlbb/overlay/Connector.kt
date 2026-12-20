@@ -165,7 +165,11 @@ object Connector {
                     Thread { try { refine(ctx) } catch (_: Exception) {} }.start()
                 } else {
                     // Сервер не отвечает (или в игре выход не в России) — сначала любой рабочий
-                    rank(ctx, game) { onReady(current()) }
+                    rank(ctx, game) {
+                        val selected = AppSettings.selectedTag
+                        val works = ServerTester.alive(selected) && ServerTester.verifyRoute(ctx, selected)
+                        onReady(if (works) current() else "Не удалось найти сервер с рабочим интернетом. Проверь подписку или сеть")
+                    }
                 }
             }
         }
@@ -284,7 +288,8 @@ object Connector {
         rank(ctx, AppSettings.gameMode) {
             // Рабочий сервер уже выбран — сообщаем сразу, не дожидаясь замера скорости
             val name = nodeName(ctx, AppSettings.selectedTag)
-            switched = AppSettings.selectedTag != XrayCore.BYPASS && name.isNotEmpty()
+            switched = AppSettings.selectedTag != XrayCore.BYPASS && name.isNotEmpty() &&
+                ServerTester.alive(AppSettings.selectedTag) && ServerTester.verifyRoute(ctx, AppSettings.selectedTag)
             if (switched) {
                 onReady("Обход не работает — переключился на «$name»")
                 notifyBypass(ctx, "Обход блокировок сейчас не работает",
@@ -368,8 +373,10 @@ object Connector {
             val quick = Autopilot.order(ctx, byTag.keys.toList(), byTag) { ServerTester.results[it]?.medianMs }
             busyText = "Проверяю сервер…"
             if (quick.isNotEmpty()) ServerTester.pickWorking(ctx, quick)
-            if (!ServerTester.alive(AppSettings.selectedTag) && AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)) {
+            if ((!ServerTester.alive(AppSettings.selectedTag) || !ServerTester.verifyRoute(ctx, AppSettings.selectedTag)) &&
+                AppSettings.freeReserve && Subscription.featureAllowed(ctx, "free-reserve") && ServerTester.internetUp(ctx)) {
                 busyText = "Серверы не отвечают — пробую резервные…"; Widget.update(ctx)
+                AppLog.conn("основной сервер не прошёл проверку рабочего маршрута — проверяю резервные")
                 ServerTester.pickReserve(ctx)?.let {
                     notifyBypass(ctx, "Включён резервный сервер",
                         "Серверы подписки сейчас не отвечают — подключил бесплатный публичный сервер. Как только подписка заработает, вернусь на неё.")
