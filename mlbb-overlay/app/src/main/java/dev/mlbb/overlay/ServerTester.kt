@@ -269,13 +269,12 @@ object ServerTester {
         val aboveFloor = selectable.filter { speed[it]?.let { mb -> mb >= 3.0 } ?: true }.ifEmpty { selectable }
         // Не даём delay API маскировать сломанный маршрут и у текущего сервера тоже:
         // если текущий не проходит SOCKS, его нельзя оставить из-за гистерезиса по пингу.
-        val verifiedRoutes = HashSet<String>()
+        val verifiedRoutes = HashMap<String, Boolean>()
         fun routeVerified(tag: String): Boolean {
-            if (tag in verifiedRoutes) return true
+            verifiedRoutes[tag]?.let { return it }
             val ok = verifyRoute(ctx, tag)
-            if (ok) {
-                verifiedRoutes.add(tag)
-            } else {
+            verifiedRoutes[tag] = ok
+            if (!ok) {
                 delay.remove(tag)
                 results.put(tag, null)
                 nodeOf[tag]?.let { Autopilot.record(ctx, it, ok = false) }
