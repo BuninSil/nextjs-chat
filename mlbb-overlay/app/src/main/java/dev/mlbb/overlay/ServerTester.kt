@@ -626,13 +626,17 @@ object ServerTester {
         val pool = Executors.newFixedThreadPool(reserve.size.coerceIn(1, 12))
         for (n in reserve) pool.execute { if (delayMs(n.tag, 4000) != null) live.add(n.tag) }
         pool.shutdown(); pool.awaitTermination(12, TimeUnit.SECONDS)
-        // Из живых — самый быстрый по пингу (меряем ещё раз, их уже немного)
-        val best = live.minByOrNull { delayMs(it, 3000) ?: Int.MAX_VALUE } ?: run {
-            AppLog.srv("резерв: ни один бесплатный сервер не ответил")
+        // Из ответивших на delay выбираем первый, который проходит через локальный SOCKS-вход.
+        val ordered = live.sortedBy { delayMs(it, 3000) ?: Int.MAX_VALUE }
+        val best = ordered.firstOrNull { verifyRoute(ctx, it) } ?: run {
+            AppLog.srv("резерв: delay отвечал, но ни один рабочий маршрут через SOCKS не прошёл")
             probe(p, AppSettings.selectedTag)
             return null
         }
-        selectMain(p, best)
+        if (!selectMain(p, best)) {
+            AppLog.srv("резерв: не удалось применить выбранный сервер")
+            return null
+        }
         AppSettings.selectedTag = best
         AppSettings.save(ctx)
         lowTag = null
