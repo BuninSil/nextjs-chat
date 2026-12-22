@@ -692,7 +692,7 @@ class MainActivity : AppCompatActivity() {
         frame.addView(ring, android.widget.FrameLayout.LayoutParams(-1, -1))
         frame.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
         // Праздничные 2D-украшения: прозрачный слой, не перехватывает нажатия и не меняет фон.
-        if (AppSettings.theme == "dark") {
+        if (AppSettings.theme != "light") {
             frame.addView(WinterDecorView(this, logoMark, playButton), android.widget.FrameLayout.LayoutParams(-1, -1))
         }
         flashView = android.view.View(this).apply {
