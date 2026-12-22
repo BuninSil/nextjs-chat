@@ -562,7 +562,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(Ui.text(this, "⚡", 30f, Ui.GREEN, bold = true))
+        val logoMark = Ui.text(this, "⚡", 30f, Ui.GREEN, bold = true)
+        top.addView(logoMark)
         top.addView(Ui.text(this, "Fast VPN", 25f, bold = true).apply { setPadding(d(10f), 0, 0, 0) },
             LinearLayout.LayoutParams(0, -2, 1f))
         // Настройки доступны через нижнюю навигацию.
@@ -690,6 +691,10 @@ class MainActivity : AppCompatActivity() {
         } else null
         frame.addView(ring, android.widget.FrameLayout.LayoutParams(-1, -1))
         frame.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
+        // Праздничные 2D-украшения: прозрачный слой, не перехватывает нажатия и не меняет фон.
+        if (AppSettings.theme == "dark") {
+            frame.addView(WinterDecorView(this, logoMark, playButton), android.widget.FrameLayout.LayoutParams(-1, -1))
+        }
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
