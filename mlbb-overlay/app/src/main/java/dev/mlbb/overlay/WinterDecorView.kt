@@ -65,9 +65,62 @@ class WinterDecorView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
+        drawGarland(canvas)
         surfaces.forEach { if (it.isShown && it.width > 0 && it.height > 0) drawSurfaceSnow(canvas, it) }
         drawFallingSnow(canvas)
         if (isShown && windowVisibility == VISIBLE) postInvalidateDelayed(34L)
+    }
+
+    /** Минималистичная плоская гирлянда: тонкий провод и маленькие мягко переливающиеся лампы. */
+    private fun drawGarland(canvas: Canvas) {
+        val w = width.toFloat()
+        if (w <= 0f || height <= 0f) return
+        val left = 14f * density
+        val right = w - 14f * density
+        if (right <= left) return
+
+        val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L) / 1000f
+        val top = 9f * density
+        val sag = 8f * density
+        val wire = Path().apply {
+            moveTo(left, top)
+            cubicTo(w * 0.30f, top + sag * 1.7f, w * 0.70f, top + sag * 1.7f, right, top)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1f * density
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = if (Ui.theme.light) 0x805B6875.toInt() else 0x809BAFC4.toInt()
+        canvas.drawPath(wire, paint)
+
+        val colors = intArrayOf(
+            0xFFFF7777.toInt(), 0xFFFFD477.toInt(),
+            0xFF80D9AD.toInt(), 0xFF82BEFF.toInt()
+        )
+        paint.style = Paint.Style.FILL
+        for (i in 0 until 9) {
+            val t = (i + 0.5f) / 9f
+            val normalized = (t - 0.5f) * 2f
+            val x = left + (right - left) * t
+            val y = top + sag * 1.7f * (1f - normalized * normalized)
+            val pulse = (0.5f + 0.5f * sin(elapsed * 0.72f - i * 0.58f)).coerceIn(0f, 1f)
+            val alpha = (105f + pulse * 125f).toInt()
+            val color = colors[i % colors.size]
+            val bulbW = 2.1f * density
+            val bulbH = 3.2f * density
+
+            paint.color = color
+            paint.alpha = (alpha * 0.18f).toInt()
+            canvas.drawCircle(x, y + 1.7f * density, 4.2f * density, paint)
+            paint.alpha = alpha
+            canvas.drawRoundRect(
+                x - bulbW, y, x + bulbW, y + bulbH,
+                bulbW, bulbW, paint
+            )
+            paint.color = 0xDFFFFFFF.toInt()
+            paint.alpha = (75f + pulse * 125f).toInt()
+            canvas.drawCircle(x - 0.55f * density, y + 0.75f * density, 0.55f * density, paint)
+        }
+        paint.alpha = 255
     }
 
     private fun drawSurfaceSnow(canvas: Canvas, target: View) {
@@ -141,6 +194,7 @@ class WinterDecorView(
         return RectF(left, top, left + visible.width(), top + visible.height())
     }
 
+    private fun snowColor(): Int = if (Ui.theme.light) 0xD9C9DFF0.toInt() else 0xD9F4FAFF.toInt()
     private fun flakeColor(): Int = if(Ui.theme.light) 0xA6A9C6DE.toInt() else 0xA6EAF6FF.toInt()
 }
 
