@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var flashView: android.view.View
     /** Что сейчас нарисовано на кнопке — чтобы не перерисовывать каждую секунду */
     private var playKey = ""
+    private var winterDecor: WinterDecorView? = null
     /** Было ли подключено на прошлом обновлении — для вспышки и вибрации на переходе */
     private var wasRunning: Boolean? = null
     private var pulse: android.animation.ObjectAnimator? = null
@@ -510,10 +511,8 @@ class MainActivity : AppCompatActivity() {
                 v.postDelayed(catchUp, 60)
             }
         }, android.widget.FrameLayout.LayoutParams(-1, -1))
-        frame.addView(
-            WinterDecorView(this, playButton, exclusionViews = collectWinterExclusions(root)),
-            android.widget.FrameLayout.LayoutParams(-1, -1)
-        )
+        winterDecor = WinterDecorView(this, playButton, exclusionViews = collectWinterExclusions(root))
+        frame.addView(winterDecor, android.widget.FrameLayout.LayoutParams(-1, -1))
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
@@ -696,14 +695,12 @@ class MainActivity : AppCompatActivity() {
         frame.addView(ring, android.widget.FrameLayout.LayoutParams(-1, -1))
         frame.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
         // Минималистичный зимний декор поверх интерфейса, без изменения темы и обработки касаний.
-        frame.addView(
-            WinterDecorView(
-                this, playButton,
-                listOf(serverCard, speedMetric, lossMetric, setupCard),
-                collectWinterExclusions(content)
-            ),
-            android.widget.FrameLayout.LayoutParams(-1, -1)
+        winterDecor = WinterDecorView(
+            this, playButton,
+            listOf(serverCard, speedMetric, lossMetric, setupCard),
+            collectWinterExclusions(content)
         )
+        frame.addView(winterDecor, android.widget.FrameLayout.LayoutParams(-1, -1))
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
@@ -741,6 +738,7 @@ class MainActivity : AppCompatActivity() {
         if (afterStop && !busy && !BoxVpnService.isStarting) afterStop = false
         val running = realRunning && !holding
         val connecting = holding || (!afterStop && (BoxVpnService.isStarting || (busy && !realRunning)))
+        winterDecor?.setVpnState(running, connecting)
         val err = BoxVpnService.lastError ?: CaptureVpnService.lastError ?: MonitorService.lastError
 
         statusLine.text = when {

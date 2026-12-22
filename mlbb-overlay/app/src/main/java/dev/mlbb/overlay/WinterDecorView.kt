@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.sin
@@ -25,6 +27,7 @@ class WinterDecorView(
     private var startedAt = 0L
     private val particleCount = 22
     private val powerFrost = PowerFrostDrawable(density)
+    private var frostAnimator: ValueAnimator? = null
     private val powerLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
         powerFrost.setBounds(0, 0, view.width, view.height)
     }
@@ -47,9 +50,22 @@ class WinterDecorView(
     }
 
     override fun onDetachedFromWindow() {
+        frostAnimator?.cancel()
+        frostAnimator = null
         power.overlay.remove(powerFrost)
         power.removeOnLayoutChangeListener(powerLayoutListener)
         super.onDetachedFromWindow()
+    }
+
+    fun setVpnState(active: Boolean, connecting: Boolean) {
+        val target = if (active) 0f else if (connecting) 0.28f else 1f
+        frostAnimator?.cancel()
+        frostAnimator = ValueAnimator.ofFloat(powerFrost.frostProgress, target).apply {
+            duration = if (connecting || active) 1250L else 1750L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { powerFrost.setFrostProgress(it.animatedValue as Float) }
+            start()
+        }
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -126,25 +142,34 @@ class WinterDecorView(
     private fun drawSurfaceSnow(canvas: Canvas, target: View) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 11f*density
-        val right = r.right - 11f*density
+        val left = r.left + 12f*density
+        val right = r.right - 12f*density
         if (right <= left) return
-        val top = r.top + 1.5f*density
-        val thick = 3.2f*density
+        val top = r.top + 1.2f*density
+        val base = top + 2.4f*density
         val path = Path().apply {
-            moveTo(left, top+thick)
-            cubicTo(left+8f*density,top-1f*density,left+14f*density,top+1f*density,left+22f*density,top+thick*0.55f)
-            cubicTo(left+(right-left)*0.42f,top+thick*1.1f,left+(right-left)*0.58f,top-0.4f*density,left+(right-left)*0.72f,top+thick*0.65f)
-            cubicTo(right-15f*density,top+thick*0.2f,right-8f*density,top-0.8f*density,right,top+thick)
-            lineTo(right,top+thick+1f*density)
-            lineTo(left,top+thick+1f*density)
+            moveTo(left, base)
+            lineTo(left + 3f*density, top + 0.8f*density)
+            lineTo(left + 6f*density, base)
+            lineTo(left + 10f*density, top + 0.2f*density)
+            lineTo(left + 14f*density, base)
+            cubicTo(left+(right-left)*0.34f,base+0.5f*density,left+(right-left)*0.42f,top+0.3f*density,left+(right-left)*0.52f,base)
+            lineTo(right-13f*density,top+0.5f*density)
+            lineTo(right-9f*density,base)
+            lineTo(right-5f*density,top+0.6f*density)
+            lineTo(right-2f*density,base)
+            lineTo(right,base+0.8f*density)
+            lineTo(left,base+0.8f*density)
             close()
         }
         paint.style = Paint.Style.FILL
         paint.color = snowColor()
         canvas.drawPath(path,paint)
-        canvas.drawCircle(left+7f*density,top+1f*density,2.2f*density,paint)
-        canvas.drawCircle(right-8f*density,top+0.8f*density,1.8f*density,paint)
+        paint.color = 0xDFFFFFFF.toInt()
+        paint.strokeWidth = 0.8f*density
+        paint.style = Paint.Style.STROKE
+        canvas.drawLine(left+4f*density,top+0.8f*density,right-5f*density,top+0.8f*density,paint)
+        paint.style = Paint.Style.FILL
     }
 
     private fun drawFallingSnow(canvas: Canvas) {
@@ -172,9 +197,8 @@ class WinterDecorView(
             var y = rawY
             var blocked = false
             for (area in obstacles) {
-                if (x < area.left || x > area.right || rawY < area.top - radius) continue
-                if (rawY >= area.bottom) { blocked = true; break }
-                y = area.top - radius
+                if (x < area.left || x > area.right || rawY + radius < area.top) continue
+                blocked = true
                 break
             }
             if (blocked) continue
@@ -199,30 +223,64 @@ class WinterDecorView(
 }
 
 
-/** Декор рисуется в локальных координатах самой кнопки и наследует её анимацию 1:1. */
+/** Морозный слой в координатах кнопки: кристаллы и тонкий контур вместо бесформенного сугроба. */
 private class PowerFrostDrawable(private val density: Float) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    var frostProgress: Float = 1f
+        private set
+    fun setFrostProgress(value: Float) { frostProgress = value.coerceIn(0f, 1f); invalidateSelf() }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
-        val cx = b.exactCenterX(); val cy = b.exactCenterY()
+        val p = frostProgress
+        if (p <= 0.01f) return
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
         val radius = minOf(b.width(), b.height()) * 0.5f - 3.5f * density
         if (radius <= 0f) return
-        paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = 2.2f * density
-        paint.color = if (Ui.theme.light) 0xA65AABF0.toInt() else 0xA66DDCFF.toInt()
-        paint.setShadowLayer(8f * density, 0f, 0f, if (Ui.theme.light) 0x8062B7F4.toInt() else 0xA044CFFF.toInt())
-        canvas.drawCircle(cx, cy, radius, paint); paint.clearShadowLayer()
-        paint.strokeWidth = 0.9f * density
-        paint.color = if (Ui.theme.light) 0xBFEAF8FF.toInt() else 0xD9E9FAFF.toInt()
+        val alpha = (p * 210f).toInt().coerceIn(0, 210)
+        val ice = if (Ui.theme.light) 0xFF72C8F5.toInt() else 0xFF83E4FF.toInt()
+
+        // Многослойное холодное свечение по всей окружности.
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = ice
+        paint.alpha = (alpha * 0.16f).toInt()
+        paint.strokeWidth = 13f * density
+        paint.setShadowLayer(12f * density, 0f, 0f, 0x6044CFFF)
         canvas.drawCircle(cx, cy, radius, paint)
-        val arc = RectF(cx-radius+1.5f*density, cy-radius+1.5f*density, cx+radius-1.5f*density, cy+radius-1.5f*density)
-        paint.strokeWidth = 5f*density
-        paint.color = if (Ui.theme.light) 0xE2C9DFF0.toInt() else 0xE2F4FAFF.toInt()
-        paint.setShadowLayer(2.5f*density, 0f, 0f, 0x8899DFFF.toInt())
-        canvas.drawArc(arc, 211f, 118f, false, paint); paint.clearShadowLayer()
-        paint.strokeWidth = 1.2f*density; paint.color = 0xF2FFFFFF.toInt()
-        canvas.drawArc(arc, 214f, 112f, false, paint); paint.style = Paint.Style.FILL
+        paint.clearShadowLayer()
+        paint.alpha = (alpha * 0.34f).toInt()
+        paint.strokeWidth = 5f * density
+        canvas.drawCircle(cx, cy, radius, paint)
+        paint.alpha = alpha
+        paint.strokeWidth = 1.25f * density
+        canvas.drawCircle(cx, cy, radius, paint)
+
+        // Отдельные маленькие кристаллы вдоль верхней дуги.
+        paint.strokeWidth = 1.45f * density
+        paint.color = 0xFFF3FCFF.toInt()
+        paint.alpha = alpha
+        val angles = floatArrayOf(226f, 250f, 278f, 306f, 330f)
+        for ((i, angle) in angles.withIndex()) {
+            val a = Math.toRadians(angle.toDouble())
+            val x = cx + kotlin.math.cos(a).toFloat() * (radius - density)
+            val y = cy + kotlin.math.sin(a).toFloat() * (radius - density)
+            val len = (3.4f + (i % 2) * 1.2f) * density * p
+            val crystal = Path().apply {
+                moveTo(x, y + len); lineTo(x, y - len)
+                moveTo(x - len*0.72f, y - len*0.35f); lineTo(x, y)
+                lineTo(x + len*0.72f, y - len*0.35f)
+            }
+            canvas.drawPath(crystal, paint)
+        }
+        val arc = RectF(cx-radius+density, cy-radius+density, cx+radius-density, cy+radius-density)
+        paint.strokeWidth = 1.8f * density
+        paint.alpha = (alpha * 0.72f).toInt()
+        canvas.drawArc(arc, 224f, 112f, false, paint)
+        paint.alpha = 255
+        paint.style = Paint.Style.FILL
     }
     override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
