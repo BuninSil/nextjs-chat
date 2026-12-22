@@ -10,7 +10,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.animation.ValueAnimator
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.sin
@@ -29,6 +29,8 @@ class WinterDecorView(
     private val powerFrost = PowerFrostDrawable(density)
     private var frostAnimator: ValueAnimator? = null
     private var targetFrostProgress = Float.NaN
+    private var vpnActive = false
+    private var vpnConnecting = false
     private val powerLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
         powerFrost.setBounds(0, 0, view.width, view.height)
     }
@@ -59,16 +61,20 @@ class WinterDecorView(
     }
 
     fun setVpnState(active: Boolean, connecting: Boolean) {
-        val target = if (active) 0f else if (connecting) 0.28f else 1f
-        if (target == targetFrostProgress) return
-        targetFrostProgress = target
-        frostAnimator?.cancel()
-        frostAnimator = ValueAnimator.ofFloat(powerFrost.frostProgress, target).apply {
-            duration = if (connecting || active) 1250L else 1750L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { powerFrost.setFrostProgress(it.animatedValue as Float) }
-            start()
+        vpnActive = active
+        vpnConnecting = connecting
+        val target = if (active) 0f else if (connecting) 0.18f else 1f
+        if (target != targetFrostProgress) {
+            targetFrostProgress = target
+            frostAnimator?.cancel()
+            frostAnimator = ValueAnimator.ofFloat(powerFrost.frostProgress, target).apply {
+                duration = if (active) 3200L else if (connecting) 2600L else 3600L
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { powerFrost.setFrostProgress(it.animatedValue as Float) }
+                start()
+            }
         }
+        invalidate()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -85,6 +91,7 @@ class WinterDecorView(
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
         drawGarland(canvas)
+        drawPowerGarland(canvas)
         surfaces.forEach { if (it.isShown && it.width > 0 && it.height > 0) drawSurfaceSnow(canvas, it) }
         drawFallingSnow(canvas)
         if (isShown && windowVisibility == VISIBLE) postInvalidateDelayed(34L)
@@ -142,37 +149,84 @@ class WinterDecorView(
         paint.alpha = 255
     }
 
+    /** Снег не сплошной полосой: несколько отдельных мягких снежных наплывов по краю карточки. */
     private fun drawSurfaceSnow(canvas: Canvas, target: View) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 12f*density
-        val right = r.right - 12f*density
-        if (right <= left) return
-        val top = r.top + 1.2f*density
-        val base = top + 2.4f*density
-        val path = Path().apply {
-            moveTo(left, base)
-            lineTo(left + 3f*density, top + 0.8f*density)
-            lineTo(left + 6f*density, base)
-            lineTo(left + 10f*density, top + 0.2f*density)
-            lineTo(left + 14f*density, base)
-            cubicTo(left+(right-left)*0.34f,base+0.5f*density,left+(right-left)*0.42f,top+0.3f*density,left+(right-left)*0.52f,base)
-            lineTo(right-13f*density,top+0.5f*density)
-            lineTo(right-9f*density,base)
-            lineTo(right-5f*density,top+0.6f*density)
-            lineTo(right-2f*density,base)
-            lineTo(right,base+0.8f*density)
-            lineTo(left,base+0.8f*density)
-            close()
+        val left = r.left + 15f * density
+        val right = r.right - 15f * density
+        if (right - left < 34f * density) return
+
+        val centers = floatArrayOf(0.10f, 0.27f, 0.52f, 0.76f, 0.91f)
+        val widths = floatArrayOf(7f, 10f, 8f, 11f, 6f)
+        val heights = floatArrayOf(2.2f, 3.0f, 2.0f, 2.8f, 1.8f)
+        paint.style = Paint.Style.FILL
+        paint.color = if (Ui.theme.light) 0xAFC9D9EA.toInt() else 0xBFEAF5FF.toInt()
+        for (i in centers.indices) {
+            val cx = left + (right - left) * centers[i]
+            val cy = r.top + 1.4f * density + (i % 2) * 0.7f * density
+            val half = widths[i] * density
+            val h = heights[i] * density
+            val cap = Path().apply {
+                moveTo(cx - half, cy + h)
+                cubicTo(cx - half * 0.82f, cy + h * 0.05f, cx - half * 0.22f, cy - h * 0.25f, cx, cy + h * 0.12f)
+                cubicTo(cx + half * 0.30f, cy - h * 0.12f, cx + half * 0.78f, cy + h * 0.10f, cx + half, cy + h)
+                close()
+            }
+            canvas.drawPath(cap, paint)
+        }
+        paint.color = 0x66FFFFFF
+        paint.strokeWidth = 0.65f * density
+        paint.style = Paint.Style.STROKE
+        for (i in intArrayOf(1, 3)) {
+            val cx = left + (right - left) * centers[i]
+            canvas.drawLine(cx - widths[i] * 0.45f * density, r.top + 1.5f * density,
+                cx + widths[i] * 0.25f * density, r.top + 1.35f * density, paint)
         }
         paint.style = Paint.Style.FILL
-        paint.color = snowColor()
-        canvas.drawPath(path,paint)
-        paint.color = 0xDFFFFFFF.toInt()
-        paint.strokeWidth = 0.8f*density
+    }
+
+    /** Небольшая гирлянда повторяет форму круглой кнопки и загорается только при активном VPN. */
+    private fun drawPowerGarland(canvas: Canvas) {
+        val r = boundsOnOverlay(power) ?: return
+        val cx = r.centerX()
+        val cy = r.centerY()
+        val radius = minOf(r.width(), r.height()) * 0.5f + 7f * density
+        if (radius <= 0f) return
+        val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L) / 1000f
+        val lit = if (vpnActive) 1f else if (vpnConnecting) 0.38f else 0.10f
+
         paint.style = Paint.Style.STROKE
-        canvas.drawLine(left+4f*density,top+0.8f*density,right-5f*density,top+0.8f*density,paint)
+        paint.strokeWidth = 1.15f * density
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = if (Ui.theme.light) 0x665D7184 else 0x668DA4B9
+        val wire = Path()
+        for (i in 0..96) {
+            val a = Math.toRadians((-90.0 + i * 360.0 / 96.0))
+            val x = cx + kotlin.math.cos(a).toFloat() * radius
+            val y = cy + kotlin.math.sin(a).toFloat() * radius
+            if (i == 0) wire.moveTo(x, y) else wire.lineTo(x, y)
+        }
+        canvas.drawPath(wire, paint)
+
+        val colors = intArrayOf(0xFFFF7777.toInt(), 0xFFFFD477.toInt(), 0xFF80D9AD.toInt(), 0xFF82BEFF.toInt())
         paint.style = Paint.Style.FILL
+        for (i in 0 until 12) {
+            val a = Math.toRadians((-90.0 + i * 30.0))
+            val x = cx + kotlin.math.cos(a).toFloat() * radius
+            val y = cy + kotlin.math.sin(a).toFloat() * radius
+            val pulse = (0.62f + 0.38f * sin(elapsed * 1.15f - i * 0.72f)).coerceIn(0f, 1f)
+            val color = colors[i % colors.size]
+            paint.color = color
+            paint.alpha = (if (vpnActive) 225f else if (vpnConnecting) 105f else 42f).toInt()
+            if (lit > 0.5f) {
+                paint.alpha = (paint.alpha * pulse).toInt()
+                canvas.drawCircle(x, y, (4.8f + pulse * 1.8f) * density, paint)
+            }
+            paint.alpha = (if (vpnActive) 245f * pulse else if (vpnConnecting) 135f else 76f).toInt()
+            canvas.drawCircle(x, y, (1.7f + if (vpnActive) pulse * 0.55f else 0f) * density, paint)
+        }
+        paint.alpha = 255
     }
 
     private fun drawFallingSnow(canvas: Canvas) {
