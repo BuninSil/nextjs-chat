@@ -96,7 +96,9 @@ class WinterDecorView(
         if (width <= 0 || height <= 0) return
         drawGarland(canvas)
         drawPowerGarland(canvas)
-        surfaces.forEach { if (it.isShown && it.width > 0 && it.height > 0) drawSurfaceSnow(canvas, it) }
+        surfaces.forEachIndexed { index, view ->
+            if (view.isShown && view.width > 0 && view.height > 0) drawSurfaceSnow(canvas, view, index)
+        }
         drawFallingSnow(canvas)
         if (isShown && windowVisibility == VISIBLE) postInvalidateDelayed(34L)
     }
@@ -158,13 +160,15 @@ class WinterDecorView(
         canvas.drawRoundRect(-1.65f * density, stem - 0.2f * density, 1.65f * density,
             stem + 1.8f * density, 0.7f * density, 0.7f * density, paint)
 
-        // Едва заметное цветное свечение вплотную к стеклу, без большого мутного пятна.
-        val haloColor = Color.argb((48f * brightness).toInt().coerceIn(0, 48),
+        // Цветной ореол вокруг стекла: мягкий, но различимый на тёмном и светлом фоне.
+        val haloCenter = Color.argb((92f * brightness).toInt().coerceIn(0, 92),
             Color.red(color), Color.green(color), Color.blue(color))
-        paint.shader = RadialGradient(0f, (stem + 4.7f * density), 7.2f * density,
-            intArrayOf(haloColor, Color.argb(0, Color.red(color), Color.green(color), Color.blue(color))),
-            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawCircle(0f, stem + 4.7f * density, 7.2f * density, paint)
+        val haloMid = Color.argb((38f * brightness).toInt().coerceIn(0, 38),
+            Color.red(color), Color.green(color), Color.blue(color))
+        paint.shader = RadialGradient(0f, stem + 4.5f * density, 11.5f * density,
+            intArrayOf(haloCenter, haloMid, Color.argb(0, Color.red(color), Color.green(color), Color.blue(color))),
+            floatArrayOf(0f, 0.38f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(0f, stem + 4.5f * density, 11.5f * density, paint)
         paint.shader = null
 
         val bulb = Path().apply {
@@ -195,29 +199,44 @@ class WinterDecorView(
         paint.alpha = 255
     }
 
-    /** Снег лежит снаружи верхней границы карточки, а не поверх её содержимого. */
-    private fun drawSurfaceSnow(canvas: Canvas, target: View) {
+    /** Индивидуальная снежная кромка для каждой карточки, с разным рельефом и свисающими участками. */
+    private fun drawSurfaceSnow(canvas: Canvas, target: View, variant: Int) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 18f * density
-        val right = r.right - 18f * density
+        val left = r.left + 12f * density
+        val right = r.right - 12f * density
         if (right - left < 38f * density) return
 
         val span = right - left
         val top = r.top
+        val phase = variant * 1.37f + (target.width % 17) * 0.11f
+        val peakCount = 5 + variant % 3
         val snow = Path().apply {
-            // Неровная цельная снежная шапка, а не четыре отдельные крошки.
-            moveTo(left, top + 0.8f * density)
-            cubicTo(left + span * 0.05f, top - 1.8f * density, left + span * 0.10f, top - 5.8f * density, left + span * 0.17f, top - 5.1f * density)
-            cubicTo(left + span * 0.23f, top - 8.2f * density, left + span * 0.30f, top - 6.4f * density, left + span * 0.36f, top - 4.5f * density)
-            cubicTo(left + span * 0.43f, top - 8.8f * density, left + span * 0.51f, top - 7.4f * density, left + span * 0.56f, top - 5.0f * density)
-            cubicTo(left + span * 0.64f, top - 7.7f * density, left + span * 0.71f, top - 5.4f * density, left + span * 0.76f, top - 4.2f * density)
-            cubicTo(left + span * 0.84f, top - 7.3f * density, left + span * 0.91f, top - 5.8f * density, right, top - 1.0f * density)
-            lineTo(right, top + 1.0f * density)
-            // Небольшие мягкие наплывы по кромке, будто снег слегка свисает с края.
-            cubicTo(right - 5f * density, top + 2.2f * density, right - 7f * density, top + 3.8f * density, right - 10f * density, top + 1.0f * density)
-            cubicTo(right - span * 0.28f, top + 1.8f * density, right - span * 0.55f, top + 2.5f * density, right - span * 0.73f, top + 0.8f * density)
-            cubicTo(left + 15f * density, top + 2.0f * density, left + 10f * density, top + 3.2f * density, left + 7f * density, top + 0.8f * density)
+            moveTo(left, top + 0.7f * density)
+            for (i in 0 until peakCount) {
+                val x0 = left + span * i / peakCount
+                val x1 = left + span * (i + 1) / peakCount
+                val mid = (x0 + x1) * 0.5f
+                val h = (3.0f + ((sin(phase + i * 2.13f) + 1f) * 2.0f) +
+                    ((i + variant) % 3) * 0.7f) * density
+                val shoulder = h * (0.48f + 0.12f * sin(phase * 0.7f + i))
+                cubicTo(x0 + (x1 - x0) * 0.18f, top - shoulder,
+                    mid - (x1 - x0) * 0.12f, top - h,
+                    mid, top - h * 0.72f)
+                cubicTo(mid + (x1 - x0) * 0.14f, top - h * 0.25f,
+                    x1 - (x1 - x0) * 0.16f, top - shoulder * 0.35f,
+                    x1, top + 0.8f * density)
+            }
+            lineTo(right, top + 1.3f * density)
+            cubicTo(right - span * 0.08f, top + (2.0f + variant % 2) * density,
+                right - span * 0.13f, top + 1.0f * density,
+                right - span * 0.19f, top + 0.8f * density)
+            cubicTo(left + span * 0.62f, top + (1.7f + variant % 3 * 0.45f) * density,
+                left + span * 0.37f, top + 2.6f * density,
+                left + span * 0.24f, top + 0.8f * density)
+            cubicTo(left + span * 0.12f, top + 1.9f * density,
+                left + span * 0.08f, top + 3.0f * density,
+                left, top + 0.7f * density)
             close()
         }
         paint.shader = null
@@ -225,17 +244,20 @@ class WinterDecorView(
         paint.color = if (Ui.theme.light) 0xE6DCE8F5.toInt() else 0xEAF3FAFF.toInt()
         canvas.drawPath(snow, paint)
 
-        // Тонкая холодная кромка сверху и несколько бликов на снежной поверхности.
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 0.75f * density
+        paint.strokeWidth = 0.65f * density
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = 0xA6FFFFFF.toInt()
+        paint.color = 0xBFFFFFFF.toInt()
         val ridge = Path().apply {
-            moveTo(left + span * 0.06f, top - 1.2f * density)
-            cubicTo(left + span * 0.12f, top - 6.0f * density, left + span * 0.15f, top - 5.5f * density, left + span * 0.19f, top - 4.6f * density)
-            cubicTo(left + span * 0.31f, top - 7.2f * density, left + span * 0.34f, top - 5.4f * density, left + span * 0.39f, top - 4.0f * density)
-            cubicTo(left + span * 0.53f, top - 7.8f * density, left + span * 0.56f, top - 5.0f * density, left + span * 0.61f, top - 4.2f * density)
-            cubicTo(left + span * 0.78f, top - 6.8f * density, left + span * 0.82f, top - 4.7f * density, right - span * 0.04f, top - 2.0f * density)
+            moveTo(left + span * 0.025f, top - 0.5f * density)
+            for (i in 0 until peakCount) {
+                val x0 = left + span * i / peakCount
+                val x1 = left + span * (i + 1) / peakCount
+                val mid = (x0 + x1) * 0.5f
+                val h = (3.0f + ((sin(phase + i * 2.13f) + 1f) * 2.0f) +
+                    ((i + variant) % 3) * 0.7f) * density
+                quadTo(mid - 3f * density, top - h * 0.9f, mid + 2f * density, top - h * 0.68f)
+            }
         }
         canvas.drawPath(ridge, paint)
         paint.style = Paint.Style.FILL
@@ -370,66 +392,66 @@ private class PowerFrostDrawable(private val density: Float) : Drawable() {
         canvas.drawCircle(cx, cy, radius, paint)
         paint.shader = null
 
-        // Кристаллы и тонкий контур затухают медленнее, сохраняя иней по внешней дуге.
-        val edgeAlpha = (190f * p.coerceAtLeast(0f).pow(0.62f)).toInt().coerceIn(0, 190)
+        // Вместо крупных снежинок: тончайшие разветвлённые прожилки по всей площади инея.
+        // Рисунок слегка асимметричный, как естественные морозные дендриты на стекле.
+        val patternAlpha = (edgeAlpha * 0.34f).toInt().coerceIn(0, 66)
+        paint.shader = null
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = ice
-        paint.alpha = (edgeAlpha * 0.24f).toInt()
-        paint.strokeWidth = 9f * density
-        canvas.drawCircle(cx, cy, radius, paint)
-        paint.alpha = (edgeAlpha * 0.55f).toInt()
-        paint.strokeWidth = 3.2f * density
-        canvas.drawCircle(cx, cy, radius, paint)
-        paint.alpha = edgeAlpha
-        paint.strokeWidth = 1.15f * density
-        canvas.drawCircle(cx, cy, radius, paint)
-
-        paint.strokeWidth = 1.35f * density
-        paint.color = 0xFFF3FCFF.toInt()
-        paint.alpha = edgeAlpha
-        val angles = floatArrayOf(226f, 250f, 278f, 306f, 330f)
-        for ((i, angle) in angles.withIndex()) {
-            val a = Math.toRadians(angle.toDouble())
-            val x = cx + kotlin.math.cos(a).toFloat() * (radius - density)
-            val y = cy + kotlin.math.sin(a).toFloat() * (radius - density)
-            val len = (3.4f + (i % 2) * 1.2f) * density
-            val crystal = Path().apply {
-                moveTo(x, y + len); lineTo(x, y - len)
-                moveTo(x - len * 0.72f, y - len * 0.35f); lineTo(x, y)
-                lineTo(x + len * 0.72f, y - len * 0.35f)
-            }
-            canvas.drawPath(crystal, paint)
-        }
-        val arc = RectF(cx - radius + density, cy - radius + density, cx + radius - density, cy + radius - density)
-        paint.strokeWidth = 1.6f * density
-        paint.alpha = (edgeAlpha * 0.78f).toInt()
-        canvas.drawArc(arc, 224f, 112f, false, paint)
-
-        // Тонкие веточки инея, почти как гравировка на стекле. Видны только по краю.
-        paint.strokeWidth = 0.72f * density
-        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeWidth = 0.48f * density
         paint.color = 0xFFEAF9FF.toInt()
-        paint.alpha = (edgeAlpha * 0.30f).toInt()
-        val veinAngles = floatArrayOf(238f, 258f, 282f, 302f, 322f)
-        for ((i, angle) in veinAngles.withIndex()) {
-            val a = Math.toRadians(angle.toDouble())
-            val ux = kotlin.math.cos(a).toFloat()
-            val uy = kotlin.math.sin(a).toFloat()
-            val bx = cx + ux * (radius - 1.5f * density)
-            val by = cy + uy * (radius - 1.5f * density)
-            val inward = (5.0f + (i % 2) * 1.4f) * density
-            val ex = bx - ux * inward
-            val ey = by - uy * inward
-            canvas.drawLine(bx, by, ex, ey, paint)
-            val branch = 2.2f * density
-            val sideX = -uy
-            val sideY = ux
-            canvas.drawLine(ex + ux * branch, ey + uy * branch,
-                ex + ux * branch * 0.35f + sideX * branch, ey + uy * branch * 0.35f + sideY * branch, paint)
-            canvas.drawLine(ex + ux * branch, ey + uy * branch,
-                ex + ux * branch * 0.35f - sideX * branch, ey + uy * branch * 0.35f - sideY * branch, paint)
+        paint.alpha = patternAlpha
+        val clip = Path().apply { addCircle(cx, cy, radius - 1.0f * density, Path.Direction.CW) }
+        val save = canvas.save()
+        canvas.clipPath(clip)
+
+        // Короткие ледяные ветви распределены по всей окружности, а не собраны в один нижний ряд.
+        for (i in 0 until 22) {
+            val angle = (i * 137.5f + 11f) * (Math.PI.toFloat() / 180f)
+            val radial = radius * (0.16f + ((i * 37) % 71) / 100f)
+            val sx = cx + kotlin.math.cos(angle.toDouble()).toFloat() * radial
+            val sy = cy + kotlin.math.sin(angle.toDouble()).toFloat() * radial
+            val direction = angle + (if (i % 2 == 0) 0.82f else -0.82f) +
+                ((i % 5) - 2) * 0.075f
+            val length = (5.5f + (i % 4) * 1.8f) * density
+            val ex = sx + kotlin.math.cos(direction.toDouble()).toFloat() * length
+            val ey = sy + kotlin.math.sin(direction.toDouble()).toFloat() * length
+            canvas.drawLine(sx, sy, ex, ey, paint)
+
+            for (j in 1..3) {
+                val t = j / 4f
+                val bx = sx + (ex - sx) * t
+                val by = sy + (ey - sy) * t
+                val branchLen = length * (0.27f - j * 0.035f)
+                val side = if ((i + j) % 2 == 0) 0.92f else -0.92f
+                val ba = direction + side
+                val mx = bx + kotlin.math.cos(ba.toDouble()).toFloat() * branchLen
+                val my = by + kotlin.math.sin(ba.toDouble()).toFloat() * branchLen
+                canvas.drawLine(bx, by, mx, my, paint)
+                val twigLen = branchLen * 0.42f
+                val ta = ba + if (side > 0f) -0.72f else 0.72f
+                canvas.drawLine(mx, my,
+                    mx + kotlin.math.cos(ta.toDouble()).toFloat() * twigLen,
+                    my + kotlin.math.sin(ta.toDouble()).toFloat() * twigLen, paint)
+            }
         }
+
+        // Ещё несколько почти невидимых микроветвей заполняют пустоты между основными прожилками.
+        paint.strokeWidth = 0.36f * density
+        paint.alpha = (patternAlpha * 0.62f).toInt()
+        for (i in 0 until 18) {
+            val angle = (i * 97f + 23f) * (Math.PI.toFloat() / 180f)
+            val radial = radius * (0.12f + ((i * 29) % 76) / 100f)
+            val x = cx + kotlin.math.cos(angle.toDouble()).toFloat() * radial
+            val y = cy + kotlin.math.sin(angle.toDouble()).toFloat() * radial
+            val len = (2.8f + (i % 3) * 1.2f) * density
+            val a = angle + 1.1f
+            canvas.drawLine(x, y, x + kotlin.math.cos(a.toDouble()).toFloat() * len,
+                y + kotlin.math.sin(a.toDouble()).toFloat() * len, paint)
+        }
+        canvas.restoreToCount(save)
+
         paint.alpha = 255
         paint.style = Paint.Style.FILL
         paint.shader = null
