@@ -2,6 +2,7 @@ package dev.mlbb.overlay
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
@@ -9,11 +10,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.animation.ValueAnimator
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.sin
+import kotlin.math.pow
 
 /** Лёгкий зимний декор: не меняет фон, не перехватывает касания и спит вместе с экраном. */
 class WinterDecorView(
@@ -97,96 +101,132 @@ class WinterDecorView(
         if (isShown && windowVisibility == VISIBLE) postInvalidateDelayed(34L)
     }
 
-    /** Минималистичная плоская гирлянда: тонкий провод и маленькие мягко переливающиеся лампы. */
+    /** Верхняя гирлянда в духе праздничного оформления VK: провисающий кабель, патроны и стеклянные лампы. */
     private fun drawGarland(canvas: Canvas) {
         val w = width.toFloat()
         if (w <= 0f || height <= 0f) return
-        val left = 14f * density
-        val right = w - 14f * density
+        val left = 13f * density
+        val right = w - 13f * density
         if (right <= left) return
 
         val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L) / 1000f
-        val top = 9f * density
-        val sag = 8f * density
+        val top = 7f * density
+        val sag = 7.5f * density
         val wire = Path().apply {
             moveTo(left, top)
-            cubicTo(w * 0.30f, top + sag * 1.7f, w * 0.70f, top + sag * 1.7f, right, top)
+            cubicTo(w * 0.28f, top + sag * 1.8f, w * 0.72f, top + sag * 1.8f, right, top)
         }
+        paint.shader = null
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1f * density
+        paint.strokeWidth = 1.15f * density
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = if (Ui.theme.light) 0x805B6875.toInt() else 0x809BAFC4.toInt()
+        paint.color = if (Ui.theme.light) 0xFF536171.toInt() else 0xFFB4C4D5.toInt()
         canvas.drawPath(wire, paint)
 
-        val colors = intArrayOf(
-            0xFFFF7777.toInt(), 0xFFFFD477.toInt(),
-            0xFF80D9AD.toInt(), 0xFF82BEFF.toInt()
-        )
         paint.style = Paint.Style.FILL
-        for (i in 0 until 9) {
-            val t = (i + 0.5f) / 9f
+        for (i in 0 until 13) {
+            val t = (i + 0.5f) / 13f
             val normalized = (t - 0.5f) * 2f
             val x = left + (right - left) * t
-            val y = top + sag * 1.7f * (1f - normalized * normalized)
-            val pulse = (0.5f + 0.5f * sin(elapsed * 0.72f - i * 0.58f)).coerceIn(0f, 1f)
-            val alpha = (105f + pulse * 125f).toInt()
-            val color = colors[i % colors.size]
-            val bulbW = 2.1f * density
-            val bulbH = 3.2f * density
-
-            paint.color = color
-            paint.alpha = (alpha * 0.18f).toInt()
-            canvas.drawCircle(x, y + 1.7f * density, 4.2f * density, paint)
-            paint.alpha = alpha
-            canvas.drawRoundRect(
-                x - bulbW, y, x + bulbW, y + bulbH,
-                bulbW, bulbW, paint
-            )
-            paint.color = 0xDFFFFFFF.toInt()
-            paint.alpha = (75f + pulse * 125f).toInt()
-            canvas.drawCircle(x - 0.55f * density, y + 0.75f * density, 0.55f * density, paint)
+            val y = top + sag * 1.8f * (1f - normalized * normalized)
+            val hue = ((elapsed * 13f + i * 31f) % 360f)
+            val color = Color.HSVToColor(255, floatArrayOf(hue, 0.76f, 1f))
+            drawBulb(canvas, x, y, color, 0.92f, 1f)
         }
+        paint.shader = null
         paint.alpha = 255
     }
 
-    /** Снег не сплошной полосой: несколько отдельных мягких снежных наплывов по краю карточки. */
+    /** Лампочка с небольшим патроном, стеклянным бликом и без искусственного светящегося ореола. */
+    private fun drawBulb(canvas: Canvas, x: Float, y: Float, color: Int, brightness: Float, scale: Float) {
+        val save = canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(scale, scale)
+        val stem = 2.0f * density
+        val bodyW = 2.65f * density
+        val bodyH = 5.2f * density
+
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 0.8f * density
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = if (Ui.theme.light) 0xFF394553.toInt() else 0xFF8293A5.toInt()
+        canvas.drawLine(0f, 0f, 0f, stem, paint)
+
+        paint.style = Paint.Style.FILL
+        paint.color = if (Ui.theme.light) 0xFF697584.toInt() else 0xFFBAC6D2.toInt()
+        canvas.drawRoundRect(-1.65f * density, stem - 0.2f * density, 1.65f * density,
+            stem + 1.8f * density, 0.7f * density, 0.7f * density, paint)
+
+        val bulb = Path().apply {
+            moveTo(-1.45f * density, stem + 1.3f * density)
+            cubicTo(-1.55f * density, stem + 3.2f * density, -2.85f * density, stem + 3.6f * density,
+                -2.45f * density, stem + 5.1f * density)
+            cubicTo(-2.2f * density, stem + 7.1f * density, 2.2f * density, stem + 7.1f * density,
+                2.45f * density, stem + 5.1f * density)
+            cubicTo(2.85f * density, stem + 3.6f * density, 1.55f * density, stem + 3.2f * density,
+                1.45f * density, stem + 1.3f * density)
+            close()
+        }
+        val alpha = (255f * brightness).toInt().coerceIn(0, 255)
+        paint.color = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+        canvas.drawPath(bulb, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 0.55f * density
+        paint.color = Color.argb((145f * brightness).toInt(), 25, 34, 45)
+        canvas.drawPath(bulb, paint)
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb((190f * brightness).toInt(), 255, 255, 255)
+        canvas.drawOval(-1.35f * density, stem + 2.7f * density, -0.45f * density,
+            stem + 4.7f * density, paint)
+        canvas.restoreToCount(save)
+        paint.shader = null
+        paint.alpha = 255
+    }
+
+    /** Снег лежит снаружи верхней границы карточки, а не поверх её содержимого. */
     private fun drawSurfaceSnow(canvas: Canvas, target: View) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 15f * density
-        val right = r.right - 15f * density
-        if (right - left < 34f * density) return
+        val left = r.left + 18f * density
+        val right = r.right - 18f * density
+        if (right - left < 38f * density) return
 
-        val centers = floatArrayOf(0.10f, 0.27f, 0.52f, 0.76f, 0.91f)
-        val widths = floatArrayOf(7f, 10f, 8f, 11f, 6f)
-        val heights = floatArrayOf(2.2f, 3.0f, 2.0f, 2.8f, 1.8f)
+        val centers = floatArrayOf(0.13f, 0.38f, 0.67f, 0.88f)
+        val widths = floatArrayOf(8f, 11f, 9f, 7f)
+        val heights = floatArrayOf(2.2f, 2.8f, 2.4f, 1.9f)
+        paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.color = if (Ui.theme.light) 0xAFC9D9EA.toInt() else 0xBFEAF5FF.toInt()
+        paint.color = if (Ui.theme.light) 0xBFC9D9EA.toInt() else 0xD4EAF5FF.toInt()
         for (i in centers.indices) {
             val cx = left + (right - left) * centers[i]
-            val cy = r.top + 1.4f * density + (i % 2) * 0.7f * density
+            // Верх сугроба находится выше карточки, нижняя кромка лишь касается её границы.
+            val bottom = r.top + 0.15f * density
             val half = widths[i] * density
             val h = heights[i] * density
             val cap = Path().apply {
-                moveTo(cx - half, cy + h)
-                cubicTo(cx - half * 0.82f, cy + h * 0.05f, cx - half * 0.22f, cy - h * 0.25f, cx, cy + h * 0.12f)
-                cubicTo(cx + half * 0.30f, cy - h * 0.12f, cx + half * 0.78f, cy + h * 0.10f, cx + half, cy + h)
+                moveTo(cx - half, bottom)
+                cubicTo(cx - half * 0.82f, bottom - h * 0.9f, cx - half * 0.22f, bottom - h * 1.25f, cx, bottom - h * 0.92f)
+                cubicTo(cx + half * 0.30f, bottom - h * 1.18f, cx + half * 0.78f, bottom - h * 0.82f, cx + half, bottom)
                 close()
             }
             canvas.drawPath(cap, paint)
         }
-        paint.color = 0x66FFFFFF
-        paint.strokeWidth = 0.65f * density
         paint.style = Paint.Style.STROKE
-        for (i in intArrayOf(1, 3)) {
+        paint.strokeWidth = 0.6f * density
+        paint.color = 0x70FFFFFF
+        for (i in intArrayOf(1, 2)) {
             val cx = left + (right - left) * centers[i]
-            canvas.drawLine(cx - widths[i] * 0.45f * density, r.top + 1.5f * density,
-                cx + widths[i] * 0.25f * density, r.top + 1.35f * density, paint)
+            val y = r.top - heights[i] * 0.72f * density
+            canvas.drawLine(cx - widths[i] * 0.42f * density, y,
+                cx + widths[i] * 0.18f * density, y - 0.25f * density, paint)
         }
         paint.style = Paint.Style.FILL
     }
 
-    /** Небольшая гирлянда повторяет форму круглой кнопки и загорается только при активном VPN. */
+    /** Круговая гирлянда из тех же лампочек; при активном VPN они плавно переливаются. */
     private fun drawPowerGarland(canvas: Canvas) {
         val r = boundsOnOverlay(power) ?: return
         val cx = r.centerX()
@@ -194,12 +234,13 @@ class WinterDecorView(
         val radius = minOf(r.width(), r.height()) * 0.5f + 7f * density
         if (radius <= 0f) return
         val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L) / 1000f
-        val lit = if (vpnActive) 1f else if (vpnConnecting) 0.38f else 0.10f
+        val brightness = if (vpnActive) 0.96f else if (vpnConnecting) 0.48f else 0.24f
 
+        paint.shader = null
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.15f * density
+        paint.strokeWidth = 1.25f * density
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = if (Ui.theme.light) 0x665D7184 else 0x668DA4B9
+        paint.color = if (Ui.theme.light) 0xFF536171.toInt() else 0xFFB4C4D5.toInt()
         val wire = Path()
         for (i in 0..96) {
             val a = Math.toRadians((-90.0 + i * 360.0 / 96.0))
@@ -209,24 +250,21 @@ class WinterDecorView(
         }
         canvas.drawPath(wire, paint)
 
-        val colors = intArrayOf(0xFFFF7777.toInt(), 0xFFFFD477.toInt(), 0xFF80D9AD.toInt(), 0xFF82BEFF.toInt())
-        paint.style = Paint.Style.FILL
         for (i in 0 until 12) {
-            val a = Math.toRadians((-90.0 + i * 30.0))
+            val angle = -90.0 + i * 30.0
+            val a = Math.toRadians(angle)
             val x = cx + kotlin.math.cos(a).toFloat() * radius
             val y = cy + kotlin.math.sin(a).toFloat() * radius
-            val pulse = (0.62f + 0.38f * sin(elapsed * 1.15f - i * 0.72f)).coerceIn(0f, 1f)
-            val color = colors[i % colors.size]
-            paint.color = color
-            paint.alpha = (if (vpnActive) 225f else if (vpnConnecting) 105f else 42f).toInt()
-            if (lit > 0.5f) {
-                paint.alpha = (paint.alpha * pulse).toInt()
-                canvas.drawCircle(x, y, (4.8f + pulse * 1.8f) * density, paint)
-            }
-            paint.alpha = (if (vpnActive) 245f * pulse else if (vpnConnecting) 135f else 76f).toInt()
-            canvas.drawCircle(x, y, (1.7f + if (vpnActive) pulse * 0.55f else 0f) * density, paint)
+            val hue = ((elapsed * 13f + i * 31f) % 360f)
+            val color = Color.HSVToColor(255, floatArrayOf(hue, 0.76f, 1f))
+            val pulse = if (vpnActive) (0.86f + 0.14f * sin(elapsed * 1.1f - i * 0.55f)) else 1f
+            val save = canvas.save()
+            canvas.rotate((angle - 90.0).toFloat(), x, y)
+            drawBulb(canvas, x, y, color, brightness * pulse, 0.78f)
+            canvas.restoreToCount(save)
         }
         paint.alpha = 255
+        paint.shader = null
     }
 
     private fun drawFallingSnow(canvas: Canvas) {
@@ -291,53 +329,70 @@ private class PowerFrostDrawable(private val density: Float) : Drawable() {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
         val p = frostProgress
-        if (p <= 0.01f) return
+        if (p <= 0.005f) return
         val cx = b.exactCenterX()
         val cy = b.exactCenterY()
         val radius = minOf(b.width(), b.height()) * 0.5f - 3.5f * density
         if (radius <= 0f) return
-        val alpha = (p * 210f).toInt().coerceIn(0, 210)
-        val ice = if (Ui.theme.light) 0xFF72C8F5.toInt() else 0xFF83E4FF.toInt()
 
-        // Многослойное холодное свечение по всей окружности.
+        // При выключении VPN прозрачная область растёт от центра к краям.
+        // Кромка инея остаётся последней, поэтому исчезновение не выглядит как резкий обрыв.
+        val front = (1f - p).coerceIn(0f, 1f) * 0.94f
+        val edge = (front + 0.16f).coerceAtMost(1f)
+        val ice = if (Ui.theme.light) 0xFF72C8F5.toInt() else 0xFF83E4FF.toInt()
+        val fillAlpha = (p * 72f).toInt().coerceIn(0, 72)
+        val transparent = Color.argb(0, Color.red(ice), Color.green(ice), Color.blue(ice))
+        val tinted = Color.argb(fillAlpha, Color.red(ice), Color.green(ice), Color.blue(ice))
+        val shader = RadialGradient(
+            cx, cy, radius,
+            intArrayOf(transparent, transparent, tinted, tinted),
+            floatArrayOf(0f, front, edge, 1f),
+            Shader.TileMode.CLAMP
+        )
+        paint.shader = shader
+        paint.style = Paint.Style.FILL
+        paint.alpha = 255
+        canvas.drawCircle(cx, cy, radius, paint)
+        paint.shader = null
+
+        // Кристаллы и тонкий контур затухают медленнее, сохраняя иней по внешней дуге.
+        val edgeAlpha = (190f * p.coerceAtLeast(0f).pow(0.62f)).toInt().coerceIn(0, 190)
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = ice
-        paint.alpha = (alpha * 0.16f).toInt()
-        paint.strokeWidth = 13f * density
-        paint.setShadowLayer(12f * density, 0f, 0f, 0x6044CFFF)
+        paint.alpha = (edgeAlpha * 0.24f).toInt()
+        paint.strokeWidth = 9f * density
         canvas.drawCircle(cx, cy, radius, paint)
-        paint.clearShadowLayer()
-        paint.alpha = (alpha * 0.34f).toInt()
-        paint.strokeWidth = 5f * density
+        paint.alpha = (edgeAlpha * 0.55f).toInt()
+        paint.strokeWidth = 3.2f * density
         canvas.drawCircle(cx, cy, radius, paint)
-        paint.alpha = alpha
-        paint.strokeWidth = 1.25f * density
+        paint.alpha = edgeAlpha
+        paint.strokeWidth = 1.15f * density
         canvas.drawCircle(cx, cy, radius, paint)
 
-        // Отдельные маленькие кристаллы вдоль верхней дуги.
-        paint.strokeWidth = 1.45f * density
+        paint.strokeWidth = 1.35f * density
         paint.color = 0xFFF3FCFF.toInt()
-        paint.alpha = alpha
+        paint.alpha = edgeAlpha
         val angles = floatArrayOf(226f, 250f, 278f, 306f, 330f)
         for ((i, angle) in angles.withIndex()) {
             val a = Math.toRadians(angle.toDouble())
             val x = cx + kotlin.math.cos(a).toFloat() * (radius - density)
             val y = cy + kotlin.math.sin(a).toFloat() * (radius - density)
-            val len = (3.4f + (i % 2) * 1.2f) * density * p
+            val len = (3.4f + (i % 2) * 1.2f) * density
             val crystal = Path().apply {
                 moveTo(x, y + len); lineTo(x, y - len)
-                moveTo(x - len*0.72f, y - len*0.35f); lineTo(x, y)
-                lineTo(x + len*0.72f, y - len*0.35f)
+                moveTo(x - len * 0.72f, y - len * 0.35f); lineTo(x, y)
+                lineTo(x + len * 0.72f, y - len * 0.35f)
             }
             canvas.drawPath(crystal, paint)
         }
-        val arc = RectF(cx-radius+density, cy-radius+density, cx+radius-density, cy+radius-density)
-        paint.strokeWidth = 1.8f * density
-        paint.alpha = (alpha * 0.72f).toInt()
+        val arc = RectF(cx - radius + density, cy - radius + density, cx + radius - density, cy + radius - density)
+        paint.strokeWidth = 1.6f * density
+        paint.alpha = (edgeAlpha * 0.78f).toInt()
         canvas.drawArc(arc, 224f, 112f, false, paint)
         paint.alpha = 255
         paint.style = Paint.Style.FILL
+        paint.shader = null
     }
     override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
