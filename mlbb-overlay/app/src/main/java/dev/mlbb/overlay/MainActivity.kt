@@ -1583,12 +1583,8 @@ private fun collectWinterExclusions(root: android.view.View): List<android.view.
     val result = mutableListOf<android.view.View>()
     fun visit(view: android.view.View) {
         if (view.visibility != android.view.View.VISIBLE) return
-        if (view is android.view.ViewGroup) {
-            if (view.isClickable || view.isLongClickable) result += view
-            for (i in 0 until view.childCount) visit(view.getChildAt(i))
-        } else if (view.width > 0 && view.height > 0) {
-            result += view
-        }
+        if (view.isClickable || view.isLongClickable) result += view
+        if (view is android.view.ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
     }
     visit(root)
     return result
