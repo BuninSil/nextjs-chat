@@ -394,7 +394,7 @@ private class PowerFrostDrawable(private val density: Float) : Drawable() {
 
         // Вместо крупных снежинок: тончайшие разветвлённые прожилки по всей площади инея.
         // Рисунок слегка асимметричный, как естественные морозные дендриты на стекле.
-        val patternAlpha = (edgeAlpha * 0.34f).toInt().coerceIn(0, 66)
+        val patternAlpha = (p * 26f).toInt().coerceIn(0, 26)
         paint.shader = null
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
