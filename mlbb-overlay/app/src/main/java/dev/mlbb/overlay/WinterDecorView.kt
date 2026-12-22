@@ -199,49 +199,74 @@ class WinterDecorView(
         paint.alpha = 255
     }
 
-    /** Мягкая снежная шапка на карточке: округлый рельеф без обводки и острых пиков. */
+    /** Естественный снежный нанос: неровная линия гребня и разная толщина слоя. */
     private fun drawSurfaceSnow(canvas: Canvas, target: View, variant: Int) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 10f * density
-        val right = r.right - 10f * density
+        val left = r.left + 8f * density
+        val right = r.right - 8f * density
         if (right - left < 38f * density) return
 
         val span = right - left
         val top = r.top
-        val phase = variant * 1.21f + (target.width % 19) * 0.09f
-        val lobes = 4 + variant % 2
+        // Стабильный псевдослучайный шум: форма не мерцает при перерисовке,
+        // но у каждой карточки свой неповторяющийся рельеф.
+        fun noise(index: Int, salt: Int): Float {
+            val v = sin((index * 127.1f + variant * 311.7f + target.width * 0.17f + salt * 74.7f)) * 43758.5453f
+            return v - kotlin.math.floor(v)
+        }
+
+        val count = (10 + (noise(3, 1) * 4f).toInt()).coerceIn(10, 13)
+        val weights = FloatArray(count + 1) { i -> 0.58f + noise(i, 2) * 0.92f }
+        val total = weights.sum()
+        val points = ArrayList<Pair<Float, Float>>(count + 2)
+        points.add(left to (top + (0.2f + noise(0, 3) * 1.3f) * density))
+        var travelled = 0f
+        for (i in 1..count) {
+            travelled += weights[i - 1] / total
+            val x = left + span * travelled
+            val broadShape = (noise(i, 4) * 2f - 1f)
+            val local = (noise(i, 5) * 2f - 1f)
+            // Несколько широких наносов перемежаются почти плоскими участками.
+            val mound = if (noise(i, 6) > 0.66f) 1.0f else 0.48f
+            val height = (0.35f + (2.0f + (broadShape * 1.65f + local * 1.35f + 2.0f) * mound) *
+                (0.72f + noise(i, 7) * 0.5f)).coerceIn(0.35f, 5.9f)
+            points.add(x to (top - height * density))
+        }
+        points.add(right to (top + (0.1f + noise(count, 8) * 1.2f) * density))
+
         val snow = Path().apply {
-            moveTo(left, top + 0.8f * density)
-            for (i in 0 until lobes) {
-                val x0 = left + span * i / lobes
-                val x1 = left + span * (i + 1) / lobes
-                val segment = x1 - x0
-                val h = (3.2f + (0.9f * sin(phase + i * 1.73f)) +
-                    ((i + variant) % 3) * 0.45f).coerceIn(2.4f, 5.2f) * density
-                // Длинные контрольные плечи формируют плавные округлые бугры,
-                // а не отдельные треугольные зубцы.
+            moveTo(points.first().first, points.first().second)
+            // Сглаживание Catmull-Rom: переходы органичные, без одинаковых дуг и зубцов.
+            for (i in 0 until points.size - 1) {
+                val p0 = points[(i - 1).coerceAtLeast(0)]
+                val p1 = points[i]
+                val p2 = points[i + 1]
+                val p3 = points[(i + 2).coerceAtMost(points.lastIndex)]
+                val dx = (p2.first - p1.first) / 6f
                 cubicTo(
-                    x0 + segment * 0.24f, top - h,
-                    x0 + segment * 0.76f, top - h,
-                    x1, top + 0.7f * density
+                    p1.first + dx, p1.second + (p2.second - p0.second) / 6f,
+                    p2.first - dx, p2.second - (p3.second - p1.second) / 6f,
+                    p2.first, p2.second
                 )
             }
-            lineTo(right, top + 1.2f * density)
+            // Нижний край тоже неодинаковый: снег лежит рыхлым слоем, а не лентой.
+            val bottomRight = top + (2.0f + noise(2, 9) * 2.5f) * density
+            lineTo(right, bottomRight)
             cubicTo(
-                right - span * 0.12f, top + 2.0f * density,
-                right - span * 0.20f, top + 1.0f * density,
-                right - span * 0.29f, top + 1.1f * density
+                right - span * 0.10f, top + (1.2f + noise(4, 9) * 2.2f) * density,
+                right - span * 0.19f, top + (2.0f + noise(5, 9) * 3.0f) * density,
+                right - span * 0.31f, top + (1.0f + noise(6, 9) * 2.4f) * density
             )
             cubicTo(
-                left + span * 0.62f, top + 2.0f * density,
-                left + span * 0.38f, top + 2.1f * density,
-                left + span * 0.24f, top + 1.0f * density
+                left + span * 0.58f, top + (1.4f + noise(7, 9) * 2.8f) * density,
+                left + span * 0.35f, top + (1.0f + noise(8, 9) * 2.5f) * density,
+                left + span * 0.21f, top + (1.5f + noise(9, 9) * 2.2f) * density
             )
             cubicTo(
-                left + span * 0.12f, top + 1.8f * density,
-                left + span * 0.06f, top + 2.2f * density,
-                left, top + 0.8f * density
+                left + span * 0.11f, top + (2.0f + noise(10, 9) * 2.5f) * density,
+                left + span * 0.05f, top + (0.8f + noise(11, 9) * 2.0f) * density,
+                points.first().first, points.first().second
             )
             close()
         }
@@ -250,8 +275,6 @@ class WinterDecorView(
         paint.style = Paint.Style.FILL
         paint.color = if (Ui.theme.light) 0xE6DCE8F5.toInt() else 0xEAF3FAFF.toInt()
         canvas.drawPath(snow, paint)
-        // Намеренно без отдельной линии по гребню: снег должен выглядеть мягким,
-        // а не как обведённая наклейка.
         paint.style = Paint.Style.FILL
     }
 
