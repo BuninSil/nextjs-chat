@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
@@ -47,6 +48,7 @@ class WinterDecorView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
+        drawGarland(canvas)
         drawPowerSnow(canvas)
         surfaces.forEach { if (it.isShown && it.width > 0 && it.height > 0) drawSurfaceSnow(canvas, it) }
         drawFallingSnow(canvas)
@@ -114,15 +116,53 @@ class WinterDecorView(
         }
     }
 
+    /** Тонкая гирлянда у верхнего края: провисший провод и маленькие разноцветные лампы. */
+    private fun drawGarland(canvas: Canvas) {
+        val w = width.toFloat()
+        if (w <= 0f || height <= 0f) return
+        val left = 12f * density
+        val right = w - 12f * density
+        if (right <= left) return
+        val y = 13f * density
+        val drop = 13f * density
+        val wire = Path().apply {
+            moveTo(left, y)
+            cubicTo(w * 0.28f, y + drop * 1.65f, w * 0.70f, y + drop * 1.65f, right, y)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.35f * density
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = if (Ui.theme.light) 0xA65A6674.toInt() else 0xA6D8E2ED.toInt()
+        canvas.drawPath(wire, paint)
+        paint.style = Paint.Style.FILL
+        val colors = intArrayOf(0xFFFF6B6B.toInt(), 0xFFFFD166.toInt(), 0xFF72D6A0.toInt(), 0xFF72B7FF.toInt())
+        for (i in 0 until 11) {
+            val t = (i + 0.5f) / 11f
+            val x = left + (right - left) * t
+            val normalized = (t - 0.5f) * 2f
+            val bulbY = y + drop * 1.65f * (1f - normalized * normalized)
+            val radius = (2.35f + (i % 3) * 0.25f) * density
+            paint.color = colors[i % colors.size]
+            paint.alpha = 42
+            canvas.drawCircle(x, bulbY, radius * 2.25f, paint)
+            paint.alpha = 235
+            canvas.drawCircle(x, bulbY, radius, paint)
+            paint.color = 0xDFFFFFFF.toInt()
+            canvas.drawCircle(x - radius * 0.28f, bulbY - radius * 0.3f, radius * 0.27f, paint)
+        }
+        paint.alpha = 255
+    }
+
+    /** getGlobalVisibleRect учитывает scale-анимацию, pivot и translation самой кнопки. */
     private fun boundsOnOverlay(target: View): RectF? {
-        if(target.width<=0 || target.height<=0) return null
-        val targetPos=IntArray(2)
-        val ownPos=IntArray(2)
-        target.getLocationOnScreen(targetPos)
+        if (target.width <= 0 || target.height <= 0) return null
+        val visible = Rect()
+        if (!target.getGlobalVisibleRect(visible)) return null
+        val ownPos = IntArray(2)
         getLocationOnScreen(ownPos)
-        val left=(targetPos[0]-ownPos[0]).toFloat()
-        val top=(targetPos[1]-ownPos[1]).toFloat()
-        return RectF(left,top,left+target.width,top+target.height)
+        val left = (visible.left - ownPos[0]).toFloat()
+        val top = (visible.top - ownPos[1]).toFloat()
+        return RectF(left, top, left + visible.width(), top + visible.height())
     }
 
     private fun snowColor(): Int = if(Ui.theme.light) 0xD9C9DFF0.toInt() else 0xD9F4FAFF.toInt()
