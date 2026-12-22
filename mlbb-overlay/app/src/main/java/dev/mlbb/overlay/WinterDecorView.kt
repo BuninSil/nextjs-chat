@@ -199,67 +199,59 @@ class WinterDecorView(
         paint.alpha = 255
     }
 
-    /** Индивидуальная снежная кромка для каждой карточки, с разным рельефом и свисающими участками. */
+    /** Мягкая снежная шапка на карточке: округлый рельеф без обводки и острых пиков. */
     private fun drawSurfaceSnow(canvas: Canvas, target: View, variant: Int) {
         val r = boundsOnOverlay(target) ?: return
         if (r.right < 0f || r.left > width || r.bottom < 0f || r.top > height) return
-        val left = r.left + 12f * density
-        val right = r.right - 12f * density
+        val left = r.left + 10f * density
+        val right = r.right - 10f * density
         if (right - left < 38f * density) return
 
         val span = right - left
         val top = r.top
-        val phase = variant * 1.37f + (target.width % 17) * 0.11f
-        val peakCount = 5 + variant % 3
+        val phase = variant * 1.21f + (target.width % 19) * 0.09f
+        val lobes = 4 + variant % 2
         val snow = Path().apply {
-            moveTo(left, top + 0.7f * density)
-            for (i in 0 until peakCount) {
-                val x0 = left + span * i / peakCount
-                val x1 = left + span * (i + 1) / peakCount
-                val mid = (x0 + x1) * 0.5f
-                val h = (3.0f + ((sin(phase + i * 2.13f) + 1f) * 2.0f) +
-                    ((i + variant) % 3) * 0.7f) * density
-                val shoulder = h * (0.48f + 0.12f * sin(phase * 0.7f + i))
-                cubicTo(x0 + (x1 - x0) * 0.18f, top - shoulder,
-                    mid - (x1 - x0) * 0.12f, top - h,
-                    mid, top - h * 0.72f)
-                cubicTo(mid + (x1 - x0) * 0.14f, top - h * 0.25f,
-                    x1 - (x1 - x0) * 0.16f, top - shoulder * 0.35f,
-                    x1, top + 0.8f * density)
+            moveTo(left, top + 0.8f * density)
+            for (i in 0 until lobes) {
+                val x0 = left + span * i / lobes
+                val x1 = left + span * (i + 1) / lobes
+                val segment = x1 - x0
+                val h = (3.2f + (0.9f * sin(phase + i * 1.73f)) +
+                    ((i + variant) % 3) * 0.45f).coerceIn(2.4f, 5.2f) * density
+                // Длинные контрольные плечи формируют плавные округлые бугры,
+                // а не отдельные треугольные зубцы.
+                cubicTo(
+                    x0 + segment * 0.24f, top - h,
+                    x0 + segment * 0.76f, top - h,
+                    x1, top + 0.7f * density
+                )
             }
-            lineTo(right, top + 1.3f * density)
-            cubicTo(right - span * 0.08f, top + (2.0f + variant % 2) * density,
-                right - span * 0.13f, top + 1.0f * density,
-                right - span * 0.19f, top + 0.8f * density)
-            cubicTo(left + span * 0.62f, top + (1.7f + variant % 3 * 0.45f) * density,
-                left + span * 0.37f, top + 2.6f * density,
-                left + span * 0.24f, top + 0.8f * density)
-            cubicTo(left + span * 0.12f, top + 1.9f * density,
-                left + span * 0.08f, top + 3.0f * density,
-                left, top + 0.7f * density)
+            lineTo(right, top + 1.2f * density)
+            cubicTo(
+                right - span * 0.12f, top + 2.0f * density,
+                right - span * 0.20f, top + 1.0f * density,
+                right - span * 0.29f, top + 1.1f * density
+            )
+            cubicTo(
+                left + span * 0.62f, top + 2.0f * density,
+                left + span * 0.38f, top + 2.1f * density,
+                left + span * 0.24f, top + 1.0f * density
+            )
+            cubicTo(
+                left + span * 0.12f, top + 1.8f * density,
+                left + span * 0.06f, top + 2.2f * density,
+                left, top + 0.8f * density
+            )
             close()
         }
+
         paint.shader = null
         paint.style = Paint.Style.FILL
         paint.color = if (Ui.theme.light) 0xE6DCE8F5.toInt() else 0xEAF3FAFF.toInt()
         canvas.drawPath(snow, paint)
-
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 0.65f * density
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = 0xBFFFFFFF.toInt()
-        val ridge = Path().apply {
-            moveTo(left + span * 0.025f, top - 0.5f * density)
-            for (i in 0 until peakCount) {
-                val x0 = left + span * i / peakCount
-                val x1 = left + span * (i + 1) / peakCount
-                val mid = (x0 + x1) * 0.5f
-                val h = (3.0f + ((sin(phase + i * 2.13f) + 1f) * 2.0f) +
-                    ((i + variant) % 3) * 0.7f) * density
-                quadTo(mid - 3f * density, top - h * 0.9f, mid + 2f * density, top - h * 0.68f)
-            }
-        }
-        canvas.drawPath(ridge, paint)
+        // Намеренно без отдельной линии по гребню: снег должен выглядеть мягким,
+        // а не как обведённая наклейка.
         paint.style = Paint.Style.FILL
     }
 
