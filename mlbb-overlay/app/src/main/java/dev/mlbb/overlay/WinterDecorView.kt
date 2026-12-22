@@ -28,6 +28,7 @@ class WinterDecorView(
     private val particleCount = 22
     private val powerFrost = PowerFrostDrawable(density)
     private var frostAnimator: ValueAnimator? = null
+    private var targetFrostProgress = Float.NaN
     private val powerLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
         powerFrost.setBounds(0, 0, view.width, view.height)
     }
@@ -59,6 +60,8 @@ class WinterDecorView(
 
     fun setVpnState(active: Boolean, connecting: Boolean) {
         val target = if (active) 0f else if (connecting) 0.28f else 1f
+        if (target == targetFrostProgress) return
+        targetFrostProgress = target
         frostAnimator?.cancel()
         frostAnimator = ValueAnimator.ofFloat(powerFrost.frostProgress, target).apply {
             duration = if (connecting || active) 1250L else 1750L
