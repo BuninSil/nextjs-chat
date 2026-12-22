@@ -510,6 +510,7 @@ class MainActivity : AppCompatActivity() {
                 v.postDelayed(catchUp, 60)
             }
         }, android.widget.FrameLayout.LayoutParams(-1, -1))
+        frame.addView(WinterDecorView(this, playButton), android.widget.FrameLayout.LayoutParams(-1, -1))
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
@@ -691,10 +692,11 @@ class MainActivity : AppCompatActivity() {
         } else null
         frame.addView(ring, android.widget.FrameLayout.LayoutParams(-1, -1))
         frame.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
-        // Праздничные 2D-украшения: прозрачный слой, не перехватывает нажатия и не меняет фон.
-        if (AppSettings.theme != "light") {
-            frame.addView(WinterDecorView(this, logoMark, playButton), android.widget.FrameLayout.LayoutParams(-1, -1))
-        }
+        // Минималистичный зимний декор поверх интерфейса, без изменения темы и обработки касаний.
+        frame.addView(
+            WinterDecorView(this, playButton, listOf(serverCard, speedMetric, lossMetric, setupCard)),
+            android.widget.FrameLayout.LayoutParams(-1, -1)
+        )
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
