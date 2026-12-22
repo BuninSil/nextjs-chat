@@ -14,7 +14,8 @@ import kotlin.math.sin
 class WinterDecorView(
     context: Context,
     private val power: View,
-    private val surfaces: List<View> = emptyList()
+    private val surfaces: List<View> = emptyList(),
+    private val exclusionViews: List<View> = surfaces
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -104,6 +105,12 @@ class WinterDecorView(
         val elapsed=(SystemClock.uptimeMillis()-startedAt).coerceAtLeast(0L)/1000f
         paint.style=Paint.Style.FILL
         paint.color=flakeColor()
+        // Снежинки не рисуются поверх элементов интерфейса и декоративных сугробов.
+        val protectedAreas = (listOf(power) + surfaces + exclusionViews).distinct()
+            .mapNotNull { target ->
+                if (!target.isShown || target.width <= 0 || target.height <= 0) null
+                else boundsOnOverlay(target)?.apply { inset(-4f * density, -4f * density) }
+            }
         for(i in 0 until particleCount) {
             val seed=i*0.6180339f
             val baseX=((seed*1.731f)%1f)*w
@@ -112,6 +119,7 @@ class WinterDecorView(
             val drift=sin(elapsed*(0.55f+(i%4)*0.13f)+seed*9f)*(5f+(i%3)*2f)*density
             val x=baseX+drift
             val radius=(0.75f+(i%3)*0.32f)*density
+            if (protectedAreas.any { it.contains(x, y) }) continue
             canvas.drawCircle(x,y,radius,paint)
         }
     }

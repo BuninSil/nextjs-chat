@@ -510,7 +510,10 @@ class MainActivity : AppCompatActivity() {
                 v.postDelayed(catchUp, 60)
             }
         }, android.widget.FrameLayout.LayoutParams(-1, -1))
-        frame.addView(WinterDecorView(this, playButton), android.widget.FrameLayout.LayoutParams(-1, -1))
+        frame.addView(
+            WinterDecorView(this, playButton, exclusionViews = collectWinterExclusions(root)),
+            android.widget.FrameLayout.LayoutParams(-1, -1)
+        )
         flashView = android.view.View(this).apply {
             setBackgroundColor(0xFFE8FFF0.toInt())
             visibility = android.view.View.GONE
@@ -694,7 +697,11 @@ class MainActivity : AppCompatActivity() {
         frame.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
         // Минималистичный зимний декор поверх интерфейса, без изменения темы и обработки касаний.
         frame.addView(
-            WinterDecorView(this, playButton, listOf(serverCard, speedMetric, lossMetric, setupCard)),
+            WinterDecorView(
+                this, playButton,
+                listOf(serverCard, speedMetric, lossMetric, setupCard),
+                collectWinterExclusions(content)
+            ),
             android.widget.FrameLayout.LayoutParams(-1, -1)
         )
         flashView = android.view.View(this).apply {
@@ -1568,4 +1575,21 @@ class MainActivity : AppCompatActivity() {
     private fun checkUpdate(manual: Boolean) {
         UpdateFlow.check(this, manual) { msg -> infoLine.text = msg }
     }
+}
+
+
+/** Собирает реальные элементы экрана, чтобы снег не перекрывал текст и кнопки. */
+private fun collectWinterExclusions(root: android.view.View): List<android.view.View> {
+    val result = mutableListOf<android.view.View>()
+    fun visit(view: android.view.View) {
+        if (view.visibility != android.view.View.VISIBLE) return
+        if (view is android.view.ViewGroup) {
+            if (view.isClickable || view.isLongClickable) result += view
+            for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        } else if (view.width > 0 && view.height > 0) {
+            result += view
+        }
+    }
+    visit(root)
+    return result
 }
