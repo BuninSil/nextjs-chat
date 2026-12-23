@@ -18,7 +18,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      SPACEWEB_SITE_URL: ${{ secrets.SPACEWEB_SITE_URL }}
       SPACEWEB_PUBLISH_SECRET: ${{ secrets.SPACEWEB_PUBLISH_SECRET }}
     defaults:
       run:
@@ -109,13 +108,11 @@ jobs:
           echo "APK_PUBLISH_SIGNATURE=$SIGNATURE" >> "$GITHUB_ENV"
 
       - name: Publish APK to SpaceWeb over HTTPS
-        if: startsWith(github.ref, 'refs/tags/mlbb-v') || github.event_name == 'workflow_dispatch' && env.SPACEWEB_SITE_URL != '' && env.SPACEWEB_PUBLISH_SECRET != ''
-        env:
-          SPACEWEB_SITE_URL: ${{ secrets.SPACEWEB_SITE_URL }}
+        if: (startsWith(github.ref, 'refs/tags/mlbb-v') || github.event_name == 'workflow_dispatch') && env.SPACEWEB_PUBLISH_SECRET != ''
         run: |
           NOTES="$(git log -1 --pretty=%s "$GITHUB_SHA")"
           curl --fail --silent --show-error --max-time 180 \
-            -X POST "${SPACEWEB_SITE_URL%/}/api/publish.php" \
+            -X POST "https://buninsil-fast-vpn.ru/api/publish.php" \
             -H "X-Publish-Signature: $APK_PUBLISH_SIGNATURE" \
             -F "version=$APK_VERSION" \
             -F "version_code=$APK_VERSION_CODE" \
